@@ -17,7 +17,7 @@ pub struct WriteAccessAllowed {
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]
     #[cfg_attr(feature = "deser", deser(skip_serializing_if = Option::is_none))]
     pub from_attachment_menu: Option<bool>,
-    /// The owner of the bot, if the access was granted when the owner invited the user to the private chat with the bot. Bot owners can invite up to 10 users at once by pressing the link <https://t.me/botinvite/<`bot_username>`>.
+    /// The owner of the bot, if the access was granted when the owner invited the user to the private chat with the bot. Bot owners can invite up to 10 users at once by pressing the link `https://t.me/botinvite/<bot_username>`.
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]
     #[cfg_attr(feature = "deser", deser(skip_serializing_if = Option::is_none))]
     pub inviter: Option<Box<crate::types::User>>,
@@ -79,14 +79,14 @@ impl WriteAccessAllowed {
         self
     }
 
-    /// The owner of the bot, if the access was granted when the owner invited the user to the private chat with the bot. Bot owners can invite up to 10 users at once by pressing the link <https://t.me/botinvite/<`bot_username>`>.
+    /// The owner of the bot, if the access was granted when the owner invited the user to the private chat with the bot. Bot owners can invite up to 10 users at once by pressing the link `https://t.me/botinvite/<bot_username>`.
     #[must_use]
     pub fn inviter<T: Into<crate::types::User>>(mut self, val: T) -> Self {
         self.inviter = Some(Box::new(val.into()));
         self
     }
 
-    /// The owner of the bot, if the access was granted when the owner invited the user to the private chat with the bot. Bot owners can invite up to 10 users at once by pressing the link <https://t.me/botinvite/<`bot_username>`>.
+    /// The owner of the bot, if the access was granted when the owner invited the user to the private chat with the bot. Bot owners can invite up to 10 users at once by pressing the link `https://t.me/botinvite/<bot_username>`.
     #[must_use]
     pub fn inviter_option<T: Into<crate::types::User>>(mut self, val: Option<T>) -> Self {
         self.inviter = val.map(|val| Box::new(val.into()));

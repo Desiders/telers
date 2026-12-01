@@ -11,12 +11,7 @@
 //! An echo bot (reads the token from the `BOT_TOKEN` environment variable):
 //!
 //! ```no_run
-//! use telers::{
-//!     enums::UpdateType,
-//!     event::telegram::{Handler, HandlerResult},
-//!     types::{Message, MessageShortcuts as _},
-//!     Bot, Dispatcher, Router,
-//! };
+//! use telers::prelude::*;
 //!
 //! async fn echo_handler(bot: Bot, message: Message) -> HandlerResult<()> {
 //!     bot.send(message.copy_to(message.chat().id())).await?;
@@ -40,13 +35,19 @@
 //! }
 //! ```
 //!
+//! Pass application dependencies such as configuration and database pools through [`Extension`]:
+//! register a value with [`DispatcherBuilder::extension`], then take
+//! `Extension(config): Extension<Config>` in the handler. See [`extensions`] for an example.
+//!
 //! # Where to go next
 //!
+//! - [`prelude`] — common handler types and helper traits
+//! - [`extensions`] — passing application dependencies and data to handlers by type
 //! - [`router`] — how events are routed to observers and handlers, controlled by [`EventReturn`](event::EventReturn)
 //! - [`dispatcher`] — polling, allowed updates, startup/shutdown events
 //! - [`middlewares`] — outer and inner middlewares
 //! - [`filters`] — ready-made and custom filters, including the [`SmartFilter`](filters::SmartFilter)
-//! - [`extractor`] — extracting handler arguments from events and the [`Context`]
+//! - [`extractor`] — extracting handler arguments from events, extensions and named context values
 //! - [`fsm`] — finite state machine (conversations) with pluggable storage
 //! - [`types`] and [`methods`] — generated Telegram Bot API objects and requests
 //! - [`callback_data`] — packing of structured data into callback data strings with the [`CallbackData`] derive
@@ -82,6 +83,7 @@ pub mod filters;
 pub mod fsm;
 pub mod methods;
 pub mod middlewares;
+pub mod prelude;
 pub mod request;
 pub mod router;
 mod type_extractors;

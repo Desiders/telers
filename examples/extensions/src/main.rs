@@ -1,15 +1,12 @@
 use std::{convert::Infallible, future::Future};
 use telers::{
-    enums::UpdateType,
-    event::telegram::{Handler, HandlerResult},
     filters::Command,
-    methods::SendMessage,
     middlewares::{
         outer::{MiddlewareResult, Next},
         OuterMiddleware,
     },
-    types::Message,
-    Bot, Dispatcher, Extension, Extensions, FilterResult, Request, Router,
+    prelude::*,
+    FilterResult, Request,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,13 +47,10 @@ async fn send_data_handler(
     assert_eq!(num_data, extensions.get::<NumData>().unwrap().clone());
     assert_eq!(str_data, extensions.get::<StrData>().unwrap().clone());
 
-    bot.send(
-        SendMessage::new(format!(
-            "NumData: {:?}. StrData: {:?}",
-            num_data.0, str_data.0
-        ))
-        .chat_id(message.chat().id()),
-    )
+    bot.send(message.answer(format!(
+        "NumData: {:?}. StrData: {:?}",
+        num_data.0, str_data.0
+    )))
     .await?;
     Ok(())
 }

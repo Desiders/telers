@@ -21,7 +21,7 @@ use crate::{
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{ToTokens, format_ident, quote};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 struct TypeDocContext<'a> {
     schema_type_names: &'a HashSet<String>,
@@ -494,6 +494,7 @@ pub fn get_impls_for_types(
 fn get_extractor_impls_for_type(
     ty: &NormalizedType,
     schema: &NormalizedSchema,
+    imported_types: &mut BTreeSet<String>,
 ) -> Vec<TokenStream> {
     let mut impls = Vec::new();
     let mut names = Vec::new();
@@ -501,6 +502,7 @@ fn get_extractor_impls_for_type(
         names.push(ty.name.as_str());
     }
     if ty.is_update() {
+        imported_types.insert("Update".to_owned());
         impls.push(quote! {
             impl<Client> crate::Extractor<Client> for Update {
                 type Error = std::convert::Infallible;
@@ -539,6 +541,7 @@ fn get_extractor_impls_for_type(
         }
     }
     for name in names {
+        imported_types.insert(name.to_owned());
         let name = format_ident!("{name}");
         impls.push(quote! {
             impl<Client> crate::Extractor<Client> for #name {
@@ -558,12 +561,16 @@ fn get_extractor_impls_for_type(
 pub fn tokenize_type_extractors(schema: &NormalizedSchema) -> TokenStream {
     let mut types = schema.types.values().collect::<Vec<_>>();
     types.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut imported_types = BTreeSet::new();
     let impls = types
         .into_iter()
-        .flat_map(|ty| get_extractor_impls_for_type(ty, schema))
+        .flat_map(|ty| get_extractor_impls_for_type(ty, schema, &mut imported_types))
         .collect::<TokenStream>();
+    let imported_types = imported_types
+        .into_iter()
+        .map(|name| format_ident!("{name}"));
     quote! {
-        use crate::types::*;
+        use crate::types::{#(#imported_types),*};
         #impls
     }
 }

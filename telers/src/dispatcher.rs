@@ -255,7 +255,8 @@ impl<Client, Propagator, BackoffType> Builder<Client, Propagator, BackoffType> {
         }
     }
 
-    /// Insert a type into this [`Extensions`]
+    /// Adds a named value to each update's [`Context`].
+    /// For application dependencies, use [`Self::extension`].
     #[must_use]
     pub fn context<T>(mut self, key: &'static str, val: T) -> Self
     where
@@ -272,7 +273,8 @@ impl<Client, Propagator, BackoffType> Builder<Client, Propagator, BackoffType> {
         self
     }
 
-    /// Insert a type into this [`Extensions`]
+    /// Adds application data to each update's [`Extensions`].
+    /// Handlers extract it by type with [`Extension<T>`](crate::Extension).
     #[must_use]
     pub fn extension<T>(mut self, val: T) -> Self
     where

@@ -12,7 +12,7 @@ use telers_codegen::{
         camel_to_filename, check_tokens_to_file, update_manifest_versions, write_tokens_to_file,
     },
     generator::{self, methods::struct_name_to_method_name},
-    parser::api::Schema,
+    parser::api::{NormalizedSchema, Schema},
 };
 
 #[derive(Parser, Debug)]
@@ -120,7 +120,21 @@ impl Output {
     }
 }
 
-fn apply_schema_transforms(schema: &mut telers_codegen::parser::api::NormalizedSchema) {
+fn read_schema(path: &Path) -> NormalizedSchema {
+    let content = fs::read_to_string(path).unwrap_or_else(|err| {
+        eprintln!("Failed to read schema file '{}': {err}", path.display());
+        process::exit(1);
+    });
+
+    Schema::parse_from_json(&content)
+        .unwrap_or_else(|err| {
+            eprintln!("Failed to parse schema file: {err}");
+            process::exit(1);
+        })
+        .normalize()
+}
+
+fn apply_schema_transforms(schema: &mut NormalizedSchema) {
     schema.skip_types(&["InputFile"]);
     schema.split_message_types();
     schema.split_external_reply_info_types();
@@ -144,7 +158,7 @@ fn apply_schema_transforms(schema: &mut telers_codegen::parser::api::NormalizedS
 }
 
 fn generate_enums(
-    schema: &telers_codegen::parser::api::NormalizedSchema,
+    schema: &NormalizedSchema,
     src_dir: &Path,
     framework_src_dir: &Path,
     output: &mut Output,
@@ -182,20 +196,7 @@ fn main() {
     let args = Args::parse();
     let mut output = Output::new(args.check);
 
-    let schema_content = fs::read_to_string(&args.schema_json_path).unwrap_or_else(|err| {
-        eprintln!(
-            "Failed to read schema file '{}': {err}",
-            args.schema_json_path.display()
-        );
-        process::exit(1);
-    });
-
-    let mut schema = Schema::parse_from_json(&schema_content)
-        .unwrap_or_else(|err| {
-            eprintln!("Failed to parse schema file: {err}");
-            process::exit(1);
-        })
-        .normalize();
+    let mut schema = read_schema(&args.schema_json_path);
 
     let version = schema
         .version

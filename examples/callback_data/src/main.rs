@@ -1,11 +1,10 @@
 use telers::{
     callback_data::{CallbackData as _, CallbackDataError},
-    enums::UpdateType,
-    event::telegram::{Handler, HandlerResult},
     filters::{CallbackData as CallbackDataFilter, CommandStart},
-    methods::{AnswerCallbackQuery, EditMessageText, SendMessage},
-    types::{CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message},
-    Bot, CallbackData, Dispatcher, Router,
+    methods::EditMessageText,
+    prelude::*,
+    types::{InlineKeyboardButton, InlineKeyboardMarkup},
+    CallbackData,
 };
 
 /// Callback data of the buttons that change the counter
@@ -39,8 +38,8 @@ fn counter_keyboard(value: i64) -> Result<InlineKeyboardMarkup, CallbackDataErro
 
 async fn start_handler(bot: Bot, message: Message) -> HandlerResult<()> {
     bot.send(
-        SendMessage::new("Counter: 0")
-            .chat_id(message.chat().id())
+        message
+            .answer("Counter: 0")
             .reply_markup(counter_keyboard(0)?),
     )
     .await?;
@@ -69,8 +68,7 @@ async fn counter_handler(
         .await?;
     }
 
-    bot.send(AnswerCallbackQuery::new(callback_query.id))
-        .await?;
+    bot.send(callback_query.answer()).await?;
 
     Ok(())
 }

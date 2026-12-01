@@ -7,7 +7,26 @@
 //! - optional fields also have `_option(...)` variants to pass `Option<T>` directly
 //!   (including `None` to clear/unset a field)
 //!
+//! When responding to an event, [`MessageShortcuts`](crate::types::MessageShortcuts) and
+//! [`CallbackQueryShortcuts`](crate::types::CallbackQueryShortcuts) fill identifiers from the event.
+//! They return these same method builders and are included in [`prelude`](crate::prelude).
+//!
 //! # Examples
+//! ```rust
+//! use telers::prelude::*;
+//!
+//! async fn reply(bot: Bot, message: Message) -> HandlerResult<()> {
+//!     bot.send(message.reply("Hello!").disable_notification(true))
+//!         .await?;
+//!     Ok(())
+//! }
+//!
+//! async fn answer_callback(bot: Bot, query: CallbackQuery) -> HandlerResult<()> {
+//!     bot.send(query.answer().text("Done")).await?;
+//!     Ok(())
+//! }
+//! ```
+//!
 //! ```rust
 //! use telers::{errors::SessionErrorKind, methods::SendMessage, Bot};
 //!

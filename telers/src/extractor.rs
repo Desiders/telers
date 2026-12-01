@@ -1,44 +1,36 @@
 //! This module contains functionality for extracting data to the handler arguments.
 //!
-//! [`Extractor`] is the main trait which need to be implemented for extracting data.
-//! If you want to use your own types as handler arguments, you need to implement this trait for them.
-//! By default, this trait is implemented for the most common middlewares, types and filters, so you can use them without any additional actions.
+//! Use [`Extension<T>`](Extension) for application dependencies such as configuration and database pools.
+//! Built-in event types can be used as handler arguments directly.
+//! Implement [`Extractor`] when a value needs custom extraction or conversion.
 //! The trait is also implemented for `Option<T>` and `Result<T, E>` where `T: Extractor`,
 //! so you don't need extra implementations to use your types as optional or result arguments.
 //!
 //! # Using extensions
 //!
-//! You can use [`Extension`] to extract data from [`Extensions`] that can be easily filled in,
-//! for example in middlewares:
+//! Register a value with [`DispatcherBuilder::extension`](crate::DispatcherBuilder::extension) and
+//! extract it by type with [`Extension`]. No custom extractor or derive is needed:
 //! ```rust
-//! use telers::{
-//!     event::telegram::HandlerResult,
-//!     middlewares::outer::{Middleware, MiddlewareResult, Next},
-//!     Extension, Request,
-//! };
+//! use telers::prelude::*;
 //!
 //! #[derive(Clone)]
-//! struct ToExtensionsMiddleware<T> {
-//!     data: T,
+//! struct Config {
+//!     welcome_text: &'static str,
 //! }
 //!
-//! impl<T> Middleware for ToExtensionsMiddleware<T>
-//! where
-//!     T: Send + Sync + Clone + 'static,
-//! {
-//!     async fn call(&mut self, mut request: Request, next: Next) -> MiddlewareResult {
-//!         request.extensions.insert(self.data.clone());
-//!
-//!         next(request).await
-//!     }
-//! }
-//!
-//! async fn send_data_handler<T>(Extension(data2): Extension<T>) -> HandlerResult {
-//!     todo!();
+//! async fn welcome(
+//!     bot: Bot,
+//!     message: Message,
+//!     Extension(config): Extension<Config>,
+//! ) -> HandlerResult<()> {
+//!     bot.send(message.answer(config.welcome_text)).await?;
+//!     Ok(())
 //! }
 //! ```
 //!
-//! You can check examples of using extensions in the [`examples`] directory.
+//! See [`extensions`](crate::extensions) for dispatcher setup. Middlewares can also add data with
+//! `request.extensions.insert(value)`. A missing value produces an extraction error;
+//! use `Option<Extension<T>>` when the dependency is optional.
 //!
 //! # Implementing trait
 //!

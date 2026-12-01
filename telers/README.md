@@ -47,12 +47,7 @@ To enable logging, you may also want to add `tracing` and `tracing-subscriber`.
 Create a bot with [@BotFather](https://t.me/BotFather) to get a token, then put it in the `BOT_TOKEN` environment variable and run the following echo bot:
 
 ```rust,no_run
-use telers::{
-    enums::UpdateType,
-    event::telegram::{Handler, HandlerResult},
-    types::{Message, MessageShortcuts as _},
-    Bot, Dispatcher, Router,
-};
+use telers::prelude::*;
 
 async fn echo_handler(bot: Bot, message: Message) -> HandlerResult<()> {
     bot.send(message.copy_to(message.chat().id()))
@@ -84,10 +79,67 @@ async fn main() {
 
 For more, check out the [crate documentation][docs] and the [examples below][examples].
 
+## Application data
+
+Use extensions to pass configuration, database pools and other dependencies to handlers. Register a value with `.extension(...)`, then extract it by type with `Extension<T>`:
+
+```rust
+use telers::prelude::*;
+
+#[derive(Clone)]
+struct Config {
+    welcome_text: &'static str,
+}
+
+async fn welcome(
+    bot: Bot,
+    message: Message,
+    Extension(config): Extension<Config>,
+) -> HandlerResult<()> {
+    bot.send(message.answer(config.welcome_text)).await?;
+    Ok(())
+}
+
+fn dispatcher(bot: Bot) -> Dispatcher {
+    let router =
+        Router::new("main").on_message(|observer| observer.register(Handler::new(welcome)));
+
+    Dispatcher::builder()
+        .main_router(router.configure_default())
+        .bot(bot)
+        .extension(Config {
+            welcome_text: "Hello!",
+        })
+        .build()
+}
+```
+
+Values must implement `Clone + Send + Sync + 'static`. Middlewares can add data for an update with `request.extensions.insert(value)`. See [the extensions example][examples/extensions] for middleware and filter usage.
+
+## Message and callback shortcuts
+
+The prelude imports helper traits that fill method fields from messages and callback queries. The shortcuts return the existing method builders, so optional fields can be chained as usual:
+
+```rust
+use telers::prelude::*;
+
+async fn on_message(bot: Bot, message: Message) -> HandlerResult<()> {
+    bot.send(message.answer("Hello!")).await?;
+    bot.send(message.reply("This is a reply.").disable_notification(true))
+        .await?;
+    Ok(())
+}
+
+async fn on_callback_query(bot: Bot, query: CallbackQuery) -> HandlerResult<()> {
+    bot.send(query.answer().text("Done")).await?;
+    Ok(())
+}
+```
+
 ## Examples
  - [Echo bot][examples/echo_bot]. This example shows how to create an echo bot.
- - [Context][examples/context]. This example shows how to use context to save data.
- - [Extensions][examples/extensions]. This example shows how to use extensions to save data.
+ - [Extensions][examples/extensions]. Pass application dependencies and request data to handlers by type.
+ - [Context][examples/context]. Pass named values through the routing chain.
  - [Extractor][examples/extractor]. This example shows how to use extractor to extract data.
  - [Text formatting][examples/text_formatting]. This example shows how to format text.
  - [Text rendering][examples/text_rendering]. This example shows how to render a message's text and entities back to HTML or MarkdownV2.

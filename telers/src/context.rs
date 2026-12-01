@@ -2,6 +2,10 @@
 //! The context is created at the start of the event propagation by the [`Dispatcher`] and passed to every processing-unit.
 //! Processing-units can add their own data to context and use data from context that was added by others.
 //!
+//! For application dependencies such as configuration and database pools, use
+//! [`Extension`](crate::Extension) and [`Extensions`](crate::Extensions).
+//! Use [`Context`] when values need string keys.
+//!
 //! Modify context in outer middlewares if you need to pass some data to next outer/inner middlewares or to filters.
 //! Usually data for handlers is passed by inner middlewares, but you can use outer middlewares for this too.
 //! Check [`outer middleware module`] documentation for more information (**recommended**).

@@ -15,8 +15,9 @@
 //! with the fields filled from the object, for example `message.answer(text)` creates
 //! [`crate::methods::SendMessage`] to the chat of the message, `message.reply(text)` also as a reply to it,
 //! and `callback_query.answer()` creates [`crate::methods::AnswerCallbackQuery`].
-//! Import [`CallbackQueryShortcuts`] to use callback query shortcuts, and [`MessageShortcuts`]
-//! to use message shortcuts. The data objects are also available independently in `telers-types`.
+//! The [`prelude`](crate::prelude) imports these helper traits. They can also be imported explicitly:
+//! [`CallbackQueryShortcuts`] for callback queries and [`MessageShortcuts`] for messages.
+//! The data objects are also available independently in `telers-types`.
 //! Optional fields are set with the builders of the method, as usual.
 //! The text and the caption of a message are rendered back to HTML or `MarkdownV2` with their entities
 //! by the shortcuts of [`crate::types::MessageRenderers`].

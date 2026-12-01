@@ -1,28 +1,45 @@
-//! [`Extension`] is a type that is used to transmit data between processing-units when propagating an event.
-//! Extensions are created at the start of the event propagation by the [`Dispatcher`] and passed to every processing-unit.
-//! Processing-units can add their own data to extensions and use data that was added by others.
+//! Application dependencies and request data stored by type.
 //!
-//! Modify extensions in outer middlewares if you need to pass some data to next outer/inner middlewares or to filters.
-//! Usually data for handlers is passed by inner middlewares, but you can use outer middlewares for this too.
-//! Check [`outer middleware module`] documentation for more information (**recommended**).
+//! Register configuration, database pools and other application data with
+//! [`DispatcherBuilder::extension`](crate::DispatcherBuilder::extension), then extract them in a
+//! handler with [`Extension<T>`](Extension). No custom extractor is needed.
 //!
-//! Modify extensions in inner middlewares if you need to pass some data to next inner middlewares or to the handler.
-//! Check [`inner middleware module`] documentation for more information (**recommended**).
+//! ```rust
+//! use telers::prelude::*;
 //!
-//! In a [`Handler`] an extension can be passed as a parameter of the handler function.
-//! You can use extensions in handlers to get data that was added by middlewares.
-//! You don't need to implement [`Extractor`] for your own types, because it's already done in case of extension.
-//! Check [`extractors module`] documentation for more information (**recommended**).
+//! #[derive(Clone)]
+//! struct Config {
+//!     welcome_text: &'static str,
+//! }
 //!
-//! [`Dispatcher`]: telers::Dispatcher
-//! [`OuterMiddleware`]: telers::middlewares::OuterMiddleware
-//! [`InnerMiddleware`]: telers::middlewares::InnerMiddleware
-//! [`Handler`]: telers::event::telegram::Handler
-//! [`Extractor`]: telers::Extractor
-//! [`outer middleware module`]: telers::middlewares::outer
-//! [`inner middleware module`]: telers::middlewares::inner
-//! [`filter module`]: telers::filters
-//! [`extractors module`]: telers::extractor
+//! async fn welcome(
+//!     bot: Bot,
+//!     message: Message,
+//!     Extension(config): Extension<Config>,
+//! ) -> HandlerResult<()> {
+//!     bot.send(message.answer(config.welcome_text)).await?;
+//!     Ok(())
+//! }
+//!
+//! fn dispatcher(bot: Bot) -> Dispatcher {
+//!     let router =
+//!         Router::new("main").on_message(|observer| observer.register(Handler::new(welcome)));
+//!
+//!     Dispatcher::builder()
+//!         .main_router(router.configure_default())
+//!         .bot(bot)
+//!         .extension(Config {
+//!             welcome_text: "Hello!",
+//!         })
+//!         .build()
+//! }
+//! ```
+//!
+//! Values must implement `Clone + Send + Sync + 'static`. Use a database pool or
+//! [`Arc`](std::sync::Arc) to share application state between handlers.
+//! Middlewares and filters can add data for an update with `request.extensions.insert(value)`.
+//! Outer middlewares make it available to filters and handlers; inner middlewares make it available
+//! to the handler. See [`extractor`](crate::extractor) for optional extraction with `Option<Extension<T>>`.
 
 use crate::any::AnyClone;
 
@@ -48,8 +65,7 @@ type AnyMap = HashMap<TypeId, Box<dyn AnyClone + Send + Sync>, BuildHasherDefaul
 ///     welcome_text: &'static str,
 /// }
 ///
-/// // The `Config` value is inserted into `request.extensions` by a middleware
-/// // (see the module docs for a full example)
+/// // Register `Config` with `Dispatcher::builder().extension(...)` or insert it in a middleware.
 /// async fn handler(Extension(config): Extension<Config>) -> HandlerResult {
 ///     todo!()
 /// }

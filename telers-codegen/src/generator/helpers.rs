@@ -16,6 +16,24 @@ pub fn sanitize_field_name(name: &str) -> proc_macro2::Ident {
     }
 }
 
+fn format_url_templates(description: &str) -> String {
+    description
+        .split_whitespace()
+        .map(|token| {
+            if !(token.starts_with("https://") || token.starts_with("http://"))
+                || !token.contains('<')
+                || !token.contains('>')
+            {
+                return token.to_string();
+            }
+            let end = token.trim_end_matches(['.', ',', ';', ':', ')', ']']).len();
+            let (url, suffix) = token.split_at(end);
+            format!("`{url}`{suffix}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[must_use]
 fn sanitize_description(description: &str) -> String {
     let description = description
@@ -40,6 +58,7 @@ fn sanitize_description(description: &str) -> String {
             out
         }
     };
+    let description = format_url_templates(&description);
     let description = {
         let mut out = String::with_capacity(description.len());
         let mut chars = description.chars().peekable();
@@ -109,26 +128,6 @@ fn sanitize_description(description: &str) -> String {
     let description = description
         .replace("tg://user?id=<`user_id`>", "`tg://user?id=<user_id>`")
         .replace("tg://user?id=<user_id>", "`tg://user?id=<user_id>`")
-        .replace(
-            "<https://api.telegram.org/file/bot<`token`>/<`file_path`>>",
-            "`https://api.telegram.org/file/bot<token>/<file_path>`",
-        )
-        .replace(
-            "<https://api.telegram.org/file/bot<`token`>/<`file_path`>",
-            "`https://api.telegram.org/file/bot<token>/<file_path>`",
-        )
-        .replace(
-            "<https://api.telegram.org/file/bot<token>/<file_path>>",
-            "`https://api.telegram.org/file/bot<token>/<file_path>`",
-        )
-        .replace(
-            "<https://api.telegram.org/file/bot<token>/<file_path>",
-            "`https://api.telegram.org/file/bot<token>/<file_path>`",
-        )
-        .replace(
-            "https://api.telegram.org/file/bot<token>/<file_path>",
-            "`https://api.telegram.org/file/bot<token>/<file_path>`",
-        )
         .replace(
             "t.me/your_bot?start=XXXX",
             "<https://t.me/your_bot?start=XXXX>",
@@ -257,17 +256,7 @@ fn sanitize_description(description: &str) -> String {
 
     // Raw schema text often contains unresolved intra-doc links like [`SomeType`]
     // that are not in local module scope. Render them as code to avoid broken links.
-    let result = demote_intra_doc_links_to_code(&result);
-
-    result
-        .replace(
-            "<https://api.telegram.org/file/bot<`token`>/<`file_path>`>",
-            "`https://api.telegram.org/file/bot<token>/<file_path>`",
-        )
-        .replace(
-            "<https://api.telegram.org/file/bot<`token`>/<`file_path`>>",
-            "`https://api.telegram.org/file/bot<token>/<file_path>`",
-        )
+    demote_intra_doc_links_to_code(&result)
 }
 
 #[must_use]
@@ -383,4 +372,34 @@ pub fn capitalize(input: &str) -> String {
         return String::new();
     };
     first.to_uppercase().chain(chars).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_templates_are_formatted_as_code() {
+        for (description, expected) in [
+            (
+                "See https://t.me/botinvite/<bot_username>.",
+                "See `https://t.me/botinvite/<bot_username>`.",
+            ),
+            (
+                "Use https://t.me/<bot_username>/<message_thread_id>; then reply.",
+                "Use `https://t.me/<bot_username>/<message_thread_id>`; then reply.",
+            ),
+            (
+                "https://api.telegram.org/file/bot<token>/<file_path>,",
+                "`https://api.telegram.org/file/bot<token>/<file_path>`,",
+            ),
+            (
+                "`https://t.me/botinvite/<bot_username>`",
+                "`https://t.me/botinvite/<bot_username>`",
+            ),
+            ("https://t.me/example", "<https://t.me/example>"),
+        ] {
+            assert_eq!(format_attr_description(description).trim(), expected);
+        }
+    }
 }

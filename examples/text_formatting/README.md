@@ -8,7 +8,7 @@ Send the bot any message and it replies with three messages that all render the 
 
 ## How it works
 
-The single handler extracts `Bot` and `Message` and sends three `SendMessage` requests, each with `.parse_mode(ParseMode::HTML)`:
+The single handler extracts `Bot` and `Message` and sends three requests built with `message.answer(text).parse_mode(ParseMode::HTML)`:
 
 1. **Raw markup** — a string literal containing `<b>`, `<i>`, and `<a href>` tags written by hand.
 2. **`Builder` (`TextBuilder`)** — a fluent builder constructed over `HTMLFormatter`, chaining `.text(...)`, `.bold(...)`, `.italic(...)`, and `.text_link(...)`, then producing the final string with `.get_text()`.

@@ -2,6 +2,8 @@
 
 Shows how to pass data into handlers through the telers `Context` — both by inserting it from a middleware and from the dispatcher builder — and how to auto-extract it with `FromContext`.
 
+For application dependencies such as configuration and database pools, start with [extensions](../extensions). Use `Context` when values need string keys.
+
 ## What it does
 
 - A user sends the `/data` command, and the bot replies with `Data1: 1. Data2: 2`.
