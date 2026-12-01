@@ -146,6 +146,7 @@ where
     /// Creates a dispatcher for one bot with the default router configuration.
     ///
     /// Subscriptions are inferred with [`Router::resolve_used_update_types`], including child routers.
+    /// An [`Router::on_update`] handler subscribes to all supported update types.
     /// Use [`Self::builder`] for explicit subscriptions or custom configuration.
     #[must_use]
     pub fn from_router(bot: Bot<Client>, router: Router<Client>) -> Self {
@@ -908,7 +909,11 @@ mod tests {
     #[test]
     fn test_from_router_resolves_update_types() {
         let router = Router::new("main")
-            .on_update(|observer| observer.register(Handler::new(|| async { EventReturn::Skip })))
+            .on_update(|observer| {
+                observer.register_outer_middleware(|request: Request, next: OuterNext| async move {
+                    next(request).await
+                })
+            })
             .on_error(|observer| observer.register(Handler::new(|| async { EventReturn::Finish })))
             .on_message(|observer| {
                 observer.register(Handler::new(|| async { EventReturn::Finish }))
@@ -936,6 +941,22 @@ mod tests {
         assert!(allowed_updates.contains(&"message"));
         assert!(allowed_updates.contains(&"chat_member"));
         assert!(allowed_updates.contains(&"callback_query"));
+    }
+
+    #[test]
+    fn test_from_router_with_update_handler() {
+        let router = Router::new("main").include(Router::new("child").on_update(|observer| {
+            observer.register(Handler::new(|| async { EventReturn::Finish }))
+        }));
+        let dispatcher = Dispatcher::from_router(Bot::<Reqwest>::default(), router);
+        let method = GetUpdates::new().allowed_updates(dispatcher.allowed_updates);
+        let value = to_value(&method).unwrap();
+        let allowed_updates = value["allowed_updates"].as_array().unwrap();
+
+        assert_eq!(allowed_updates.len(), UpdateType::all().len());
+        for update_type in UpdateType::all() {
+            assert!(allowed_updates.contains(&json!(update_type.as_ref())));
+        }
     }
 
     #[test]

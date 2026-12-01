@@ -597,16 +597,23 @@ impl<Client> Router<Client> {
         [&self.startup, &self.shutdown]
     }
 
-    /// Resolve used update types from the current router and its sub routers with skip some update types.
-    /// If observer has no handlers, then it will be skipped.
-    /// If observer update type is in the skip list, then it will be skipped.
-    /// This method is useful for getting updates only for registered update types.
+    /// Resolve update types with handlers in this router and its sub routers, excluding the skip list.
+    ///
+    /// An [`Self::on_update`] handler selects all supported update types.
+    /// Observers without handlers and the `error` observer do not add subscriptions.
     #[must_use]
     pub fn resolve_used_update_types_with_skip(
         &self,
         skip_update_types: impl IntoIterator<Item = &'static str>,
     ) -> HashSet<&'static str> {
         let skip_update_types = skip_update_types.into_iter().collect::<HashSet<_>>();
+        if !self.update.handlers.is_empty() {
+            return UpdateType::all()
+                .into_iter()
+                .map(Into::<&'static str>::into)
+                .filter(|update_type| !skip_update_types.contains(update_type))
+                .collect();
+        }
         let mut used_update_types = HashSet::new();
 
         for observer in self.telegram_observers() {
@@ -630,9 +637,9 @@ impl<Client> Router<Client> {
         used_update_types
     }
 
-    /// Resolve used update types from the current router and its sub routers.
-    /// If observer has no handlers, then it will be skipped.
-    /// This method is useful for getting updates only for registered update types.
+    /// Resolve update types with handlers in this router and its sub routers.
+    /// An [`Self::on_update`] handler selects all supported update types.
+    /// Observers without handlers and the `error` observer do not add subscriptions.
     #[inline]
     #[must_use]
     pub fn resolve_used_update_types(&self) -> HashSet<&'static str> {
@@ -1554,6 +1561,97 @@ mod tests {
         assert_eq!(update_types.len(), 2);
         assert!(update_types.contains(UpdateType::EditedMessage.as_ref()));
         assert!(update_types.contains(UpdateType::ChannelPost.as_ref()));
+    }
+
+    #[test]
+    fn test_resolve_used_update_types_with_update_handler() {
+        let router = Router::<Reqwest>::new("update").on_update(|observer| {
+            observer.register(TelegramHandler::new(|| async { EventReturn::Finish }))
+        });
+        let routers = [
+            router.clone(),
+            router.clone().on_message(|observer| {
+                observer.register(TelegramHandler::new(|| async { EventReturn::Finish }))
+            }),
+            Router::new("main")
+                .on_message(|observer| {
+                    observer.register(TelegramHandler::new(|| async { EventReturn::Finish }))
+                })
+                .include(Router::new("child").include(router)),
+        ];
+
+        for router in routers {
+            let update_types = router.resolve_used_update_types();
+
+            assert_eq!(update_types.len(), UpdateType::all().len());
+            for update_type in UpdateType::all() {
+                assert!(update_types.contains(update_type.as_ref()));
+            }
+        }
+    }
+
+    #[test]
+    fn test_resolve_used_update_types_with_update_handler_and_skip() {
+        let router = Router::<Reqwest>::new("update").on_update(|observer| {
+            observer.register(TelegramHandler::new(|| async { EventReturn::Finish }))
+        });
+        let routers = [
+            router.clone(),
+            Router::new("main")
+                .on_message(|observer| {
+                    observer.register(TelegramHandler::new(|| async { EventReturn::Finish }))
+                })
+                .include(Router::new("child").include(router)),
+        ];
+        let skipped = [
+            UpdateType::Message,
+            UpdateType::ChatMember,
+            UpdateType::MessageReaction,
+            UpdateType::MessageReactionCount,
+        ];
+
+        for router in routers {
+            let update_types =
+                router.resolve_used_update_types_with_skip(skipped.map(Into::<&'static str>::into));
+
+            assert_eq!(update_types.len(), UpdateType::all().len() - skipped.len());
+            for update_type in UpdateType::all() {
+                assert_eq!(
+                    update_types.contains(update_type.as_ref()),
+                    !skipped.contains(&update_type),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_resolve_used_update_types_with_update_middlewares() {
+        let router = Router::<Reqwest>::new("middleware")
+            .on_update(|observer| {
+                observer
+                    .filter(|_: &mut Request| async { Ok::<_, Infallible>(true) })
+                    .register_outer_middleware(|request: Request, next: OuterNext| async move {
+                        next(request).await
+                    })
+                    .register_inner_middleware(|request: Request, next: InnerNext| async move {
+                        next(request).await
+                    })
+            })
+            .on_error(|observer| {
+                observer.register(TelegramHandler::new(|| async { EventReturn::Finish }))
+            });
+
+        assert!(router.resolve_used_update_types().is_empty());
+
+        for router in [router.clone(), Router::new("main").include(router)] {
+            let router = router.on_message(|observer| {
+                observer.register(TelegramHandler::new(|| async { EventReturn::Finish }))
+            });
+            let update_types = router.resolve_used_update_types();
+
+            assert_eq!(update_types.len(), 1);
+            assert!(update_types.contains(UpdateType::Message.as_ref()));
+        }
     }
 
     struct DummyClient;
