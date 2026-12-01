@@ -25,11 +25,7 @@
 //!     let router = Router::new("main")
 //!         .on_message(|observer| observer.register(Handler::new(echo_handler)));
 //!
-//!     let dispatcher = Dispatcher::builder()
-//!         .main_router(router.configure_default())
-//!         .bot(bot)
-//!         .allowed_update(UpdateType::Message)
-//!         .build();
+//!     let dispatcher = Dispatcher::from_router(bot, router);
 //!
 //!     dispatcher.run_polling().await.expect("Polling failed");
 //! }

@@ -12,7 +12,7 @@ When a user sends any message, the bot copies it straight back into the same cha
 
 `use telers::prelude::*` imports the common handler types and brings the shortcut traits into scope.
 
-`main` reads the token via `Bot::from_env`, creates a `Router` named `"main"` registering the handler on its `on_message` observer, and builds a `Dispatcher` from `router.configure_default()` with `allowed_update(UpdateType::Message)`. The bot then runs with `run_polling()`, logging on stop.
+`main` reads the token via `Bot::from_env` and creates a `Router` named `"main"` registering the handler on its `on_message` observer. `Dispatcher::from_router(bot, router)` applies the default router configuration and infers the message subscription from the registered handler. The bot then runs with `run_polling()`, logging on stop.
 
 ## Running
 

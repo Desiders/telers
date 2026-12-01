@@ -1,5 +1,6 @@
 //! [`Dispatcher`] is the main part of the library, which contains functionality for handling updates and dispatching them to the router.
-//! You can create [`Dispatcher`] using [`Builder`].
+//! Use [`Dispatcher::from_router`] for one bot with subscriptions inferred from its router,
+//! or [`Builder`] for custom configuration.
 //!
 //! Components of the dispatcher:
 //! * [`Bot`]:
@@ -99,7 +100,7 @@ use crate::{
     errors::{EventErrorKind, HandlerError},
     methods::GetUpdates,
     types::Update,
-    Extensions, Request, RouterConfigured,
+    Extensions, Request, Router, RouterConfigured,
 };
 
 use backoff::{
@@ -136,6 +137,26 @@ pub struct Dispatcher<
     polling_timeout: Option<i64>,
     backoff: Backoff,
     allowed_updates: Vec<Box<str>>,
+}
+
+impl<Client> Dispatcher<Client, RouterConfigured<Client>>
+where
+    Client: Send + Sync + 'static,
+{
+    /// Creates a dispatcher for one bot with the default router configuration.
+    ///
+    /// Subscriptions are inferred with [`Router::resolve_used_update_types`], including child routers.
+    /// Use [`Self::builder`] for explicit subscriptions or custom configuration.
+    #[must_use]
+    pub fn from_router(bot: Bot<Client>, router: Router<Client>) -> Self {
+        let allowed_updates = router.resolve_used_update_types();
+
+        Self::builder()
+            .main_router(router.configure_default())
+            .bot(bot)
+            .allowed_updates(allowed_updates)
+            .build()
+    }
 }
 
 impl<Client, Propagator> Dispatcher<Client, Propagator>
@@ -853,6 +874,85 @@ mod tests {
 
     use std::convert::Infallible;
     use tokio;
+
+    #[tokio::test]
+    async fn test_from_router() {
+        let bot = Bot::new("123:token");
+        let router = Router::new("main").include(Router::new("child").on_message(|observer| {
+            observer.register(Handler::new(
+                |message: Message, context: Context| async move {
+                    assert_eq!(message.message_id(), 21);
+                    assert_eq!(context.get::<Chat>("event_chat").unwrap().id(), 42);
+                    EventReturn::Finish
+                },
+            ))
+        }));
+        let mut dispatcher = Dispatcher::from_router(bot.clone(), router);
+
+        assert_eq!(dispatcher.bots.len(), 1);
+        assert_eq!(dispatcher.bots[0].id, 123);
+        assert_eq!(dispatcher.allowed_updates.len(), 1);
+        assert_eq!(dispatcher.allowed_updates[0].as_ref(), "message");
+
+        let update = Arc::new(Update::Message(UpdateMessage::new(
+            0,
+            MessageText::new(21, 0, ChatPrivate::new(42), "Hello!"),
+        )));
+        let response = dispatcher.feed_update(bot, update).await.unwrap();
+        let PropagateEventResult::Handled(handler_response) = response.propagate_result else {
+            panic!("The child handler should handle the update");
+        };
+        assert_eq!(handler_response.result.unwrap(), EventReturn::Finish);
+    }
+
+    #[test]
+    fn test_from_router_resolves_update_types() {
+        let router = Router::new("main")
+            .on_update(|observer| observer.register(Handler::new(|| async { EventReturn::Skip })))
+            .on_error(|observer| observer.register(Handler::new(|| async { EventReturn::Finish })))
+            .on_message(|observer| {
+                observer.register(Handler::new(|| async { EventReturn::Finish }))
+            })
+            .include(
+                Router::new("child")
+                    .on_message(|observer| {
+                        observer.register(Handler::new(|| async { EventReturn::Finish }))
+                    })
+                    .on_chat_member(|observer| {
+                        observer.register(Handler::new(|| async { EventReturn::Finish }))
+                    })
+                    .include(Router::new("grandchild").on_callback_query(|observer| {
+                        observer.register(Handler::new(|| async { EventReturn::Finish }))
+                    })),
+            );
+        let dispatcher = Dispatcher::from_router(Bot::<Reqwest>::default(), router);
+        let allowed_updates = dispatcher
+            .allowed_updates
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<&str>>();
+
+        assert_eq!(allowed_updates.len(), 3);
+        assert!(allowed_updates.contains(&"message"));
+        assert!(allowed_updates.contains(&"chat_member"));
+        assert!(allowed_updates.contains(&"callback_query"));
+    }
+
+    #[test]
+    fn test_from_router_with_custom_client() {
+        struct CustomClient;
+
+        let bot = Bot::with_client("123:token", CustomClient);
+        let router = Router::new("main").on_message(|observer| {
+            observer.register(Handler::new(|| async { EventReturn::Finish }))
+        });
+        let dispatcher = Dispatcher::from_router(bot, router);
+
+        assert_eq!(dispatcher.bots.len(), 1);
+        assert_eq!(dispatcher.bots[0].id, 123);
+        assert_eq!(dispatcher.allowed_updates.len(), 1);
+        assert_eq!(dispatcher.allowed_updates[0].as_ref(), "message");
+    }
 
     #[tokio::test]
     async fn test_feed_update() {

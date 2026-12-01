@@ -14,11 +14,7 @@ async fn main() {
     let router =
         Router::new("main").on_message(|observer| observer.register(Handler::new(echo_handler)));
 
-    let dispatcher = Dispatcher::builder()
-        .main_router(router.configure_default())
-        .bot(bot)
-        .allowed_update(UpdateType::Message)
-        .build();
+    let dispatcher = Dispatcher::from_router(bot, router);
 
     match dispatcher.run_polling().await {
         Ok(()) => tracing::info!("Bot stopped"),
