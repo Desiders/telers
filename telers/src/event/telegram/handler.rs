@@ -3,7 +3,7 @@
 //! A [`Handler`] pairs the service that runs the handler with the filters checked before it, and
 //! the arguments of the handler function are [`Extractor`]s of the incoming [`Request`].
 
-use super::response::{IntoHandlerResult, Response};
+use super::response::{HandlerResult, IntoHandlerResult, Response};
 use crate::{
     errors::{EventErrorKind, ExtractionError, HandlerError},
     event::{
@@ -15,11 +15,13 @@ use crate::{
         base::{boxed_filter_factory, BoxedCloneFilterService},
         Filter,
     },
+    router::{routing_event, RoutingContext},
     Request,
 };
 
 use futures_util::future::{poll_fn, BoxFuture};
 use std::{
+    any::type_name,
     future::Future,
     task::{Context, Poll},
 };
@@ -45,6 +47,7 @@ pub trait HandlerFn<Args>: Clone + Send + Sync + 'static {
 /// Filters are added with [`Handler::filter`] and are checked in registration order, so the
 /// handler runs only when all of them pass and its arguments are extracted successfully.
 pub struct Handler<Client> {
+    pub(crate) name: &'static str,
     pub(crate) service: BoxedCloneHandlerService<Client>,
     pub(crate) filters: Vec<BoxedCloneFilterService<Client>>,
 }
@@ -59,6 +62,7 @@ impl<Client> Handler<Client> {
         Client: Send + Sync + 'static,
     {
         Self {
+            name: type_name::<H>(),
             service: boxed_handler_factory(handler_fn),
             filters: vec![],
         }
@@ -76,6 +80,7 @@ impl<Client> Handler<Client> {
         Client: Send + Sync + 'static,
     {
         Self {
+            name: type_name::<S>(),
             service: boxed_service_factory(service),
             filters: vec![],
         }
@@ -91,6 +96,7 @@ impl<Client> Handler<Client> {
         Client: Send + Sync + 'static,
     {
         Self {
+            name: self.name,
             service: self.service,
             filters: self
                 .filters
@@ -116,8 +122,12 @@ where
         &mut self,
         mut request: Request<Client>,
     ) -> Result<(bool, Request<Client>), (EventErrorKind, Request<Client>)> {
-        for filter in &mut self.filters {
-            let (result, new_request) = filter.call(request).await?;
+        for (index, filter) in self.filters.iter_mut().enumerate() {
+            let context = RoutingContext {
+                filter_index: Some(index),
+                ..RoutingContext::current()
+            };
+            let (result, new_request) = context.scope(filter.call(request)).await?;
             if !result {
                 return Ok((false, new_request));
             }
@@ -130,6 +140,7 @@ where
 impl<Client> Clone for Handler<Client> {
     fn clone(&self) -> Self {
         Self {
+            name: self.name,
             service: self.service.clone(),
             filters: self.filters.clone(),
         }
@@ -164,12 +175,20 @@ where
 
         async move {
             match Args::extract(&request).await {
-                Ok(args) => Ok(Response {
-                    request,
-                    result: handler.call(args).await.into_handler_result(),
-                }),
+                Ok(args) => {
+                    let result = handler.call(args).await.into_handler_result();
+                    trace_handler_result(&result);
+                    Ok(Response {
+                        request,
+                        result,
+                    })
+                }
                 Err(err) => {
                     let err = err.into();
+                    routing_event!(
+                        error = %err,
+                        "Handler extraction failed",
+                    );
 
                     event!(
                         Level::ERROR,
@@ -200,9 +219,8 @@ where
 
         async move {
             match Args::extract(&request).await {
-                Ok(args) => Ok(Response {
-                    request,
-                    result: {
+                Ok(args) => {
+                    let result = {
                         if let Err(err) = poll_fn(|cx| service.poll_ready(cx)).await {
                             Err(HandlerError::new(err))
                         } else {
@@ -211,10 +229,19 @@ where
                                 Err(err) => Err(HandlerError::new(err)),
                             }
                         }
-                    },
-                }),
+                    };
+                    trace_handler_result(&result);
+                    Ok(Response {
+                        request,
+                        result,
+                    })
+                }
                 Err(err) => {
                     let err = err.into();
+                    routing_event!(
+                        error = %err,
+                        "Handler extraction failed",
+                    );
 
                     event!(
                         Level::ERROR,
@@ -228,6 +255,24 @@ where
             }
         }
     }))
+}
+
+fn trace_handler_result(result: &HandlerResult) {
+    match result {
+        Ok(result) => {
+            routing_event!(
+                outcome = %result,
+                "Handler returned",
+            );
+        }
+        Err(err) => {
+            routing_event!(
+                outcome = "error",
+                error = %err,
+                "Handler failed",
+            );
+        }
+    }
 }
 
 macro_rules! impl_handlers {

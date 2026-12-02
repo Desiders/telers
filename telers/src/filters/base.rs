@@ -14,10 +14,11 @@ use crate::{
     client::Reqwest,
     errors::{EventErrorKind, FilterError},
     event::service::{service_fn, BoxCloneService},
+    router::routing_event,
     Request,
 };
 
-use std::future::Future;
+use std::{any::type_name, future::Future};
 
 /// A filter of a handler, erased into a cloneable service that takes a request and returns
 /// the request with the verdict of the filter, or the error of the filter with the request
@@ -141,8 +142,21 @@ where
 
         async move {
             match filter.check(&mut request).await {
-                Ok(result) => Ok((result, request)),
-                Err(err) => Err((FilterError::new(err).into(), request)),
+                Ok(result) => {
+                    if !result {
+                        routing_event!(filter = type_name::<F>(), "Filter rejected",);
+                    }
+                    Ok((result, request))
+                }
+                Err(err) => {
+                    let err = FilterError::new(err);
+                    routing_event!(
+                        filter = type_name::<F>(),
+                        error = %err,
+                        "Filter failed",
+                    );
+                    Err((err.into(), request))
+                }
             }
         }
     }))

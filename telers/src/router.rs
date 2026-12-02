@@ -75,6 +75,12 @@
 //! }
 //! ```
 //!
+//! # Routing diagnostics
+//!
+//! Enable `telers::routing=trace` in your tracing subscriber to see router and observer names,
+//! handler outcomes, rejected filters, and middleware that stops processing. Routine success
+//! messages are omitted. `next_started=false` means the middleware did not run its continuation.
+//!
 //! # Nested routers
 //!
 //! Routers can be nested, so you can create a tree of routers using the [`Router::include_router`] method.
@@ -223,6 +229,8 @@ use crate::{
 };
 
 mod propagation;
+
+pub(crate) use propagation::{routing_event, RoutingContext};
 
 #[cfg(test)]
 mod outer_tests;

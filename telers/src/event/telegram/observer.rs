@@ -16,6 +16,7 @@ use crate::{
         outer::Manager as OuterMiddlewareManager,
         InnerMiddleware, OuterMiddleware,
     },
+    router::RoutingContext,
     Request,
 };
 
@@ -23,7 +24,7 @@ use std::{
     convert::Infallible,
     fmt::{self, Debug, Formatter},
 };
-use tracing::{event, instrument, Level};
+use tracing::instrument;
 
 /// Result of triggering the observer: the request after the filters and the inner middlewares ran
 /// and how the propagation of the event ended.
@@ -148,10 +149,12 @@ impl<Client> Observer<Client> {
         // Check observer filters
         let mut request = match self.common.as_mut() {
             Some(common) => {
-                let (result, request) = common.check(request).await?;
+                let context = RoutingContext {
+                    filter_scope: Some("observer"),
+                    ..RoutingContext::current()
+                };
+                let (result, request) = context.scope(common.check(request)).await?;
                 if !result {
-                    event!(Level::TRACE, "Request are not pass observer filters");
-
                     return Ok(Response {
                         request,
                         propagate_result: PropagateEventResult::Rejected,
@@ -163,84 +166,76 @@ impl<Client> Observer<Client> {
         };
 
         // Check handlers filters
-        for handler in &mut self.handlers {
-            let (result, new_request) = handler.check(request).await?;
+        for (index, handler) in self.handlers.iter_mut().enumerate() {
+            let context = RoutingContext {
+                handler: Some(handler.name),
+                handler_index: Some(index),
+                ..RoutingContext::current()
+            };
+            let filter_context = RoutingContext {
+                filter_scope: Some("handler"),
+                ..context
+            };
+            let (result, new_request) = filter_context.scope(handler.check(request)).await?;
             request = new_request;
             if !result {
                 continue;
             }
 
-            event!(Level::TRACE, "Request are pass handler filters");
-
-            let response = match self.inner_middlewares.middlewares.split_first_mut() {
-                Some((middleware, middlewares)) => {
-                    let next = wrap_to_next(
-                        handler.service.clone(),
-                        middlewares.to_vec().into_boxed_slice(), /* we use it instead of `into` because some versions of rustc can't infer type */
-                    );
-
-                    match middleware.call((request.clone(), next)).await {
-                        Ok(response) => response,
-                        // The handler error is the correct result from the point of view of observer, see below
-                        Err(EventErrorKind::Handler(err)) => HandlerResponse {
-                            request: request.clone(),
-                            result: Err(err),
-                        },
-                        Err(err) => return Err((err, request)),
-                    }
-                }
-                None => match handler.call(request.clone()).await {
-                    Ok(response) => response,
-                    Err(err) => return Err((err.into(), request)),
-                },
+            let response = match context
+                .scope(call_handler(handler, &mut self.inner_middlewares, &request))
+                .await
+            {
+                Ok(response) => response,
+                Err(err) => return Err((err, request)),
             };
 
-            return match response.result {
+            let propagate_result = match response.result {
                 // If the handler or middleware returns skip, then we should skip it
-                Ok(EventReturn::Skip) => {
-                    event!(Level::TRACE, "Handler returns skip");
-
-                    continue;
-                }
+                Ok(EventReturn::Skip) => continue,
                 // If the handler or middleware returns cancel, then we should stop propagation
-                Ok(EventReturn::Cancel) => {
-                    event!(Level::TRACE, "Handler returns cancel");
-
-                    Ok(Response {
-                        request,
-                        propagate_result: PropagateEventResult::Rejected,
-                    })
-                }
-                // If the handler or middleware returns finish, then we should stop propagation and return a response
-                Ok(EventReturn::Finish) => {
-                    event!(Level::TRACE, "Handler returns finish");
-
-                    Ok(Response {
-                        request,
-                        propagate_result: PropagateEventResult::Handled(response),
-                    })
-                }
-                // If the handler or middleware returns an error,
-                // then we should stop propagation and return a response
-                // because the error is the correct result from the point of view of observer
-                Err(_) => {
-                    event!(Level::TRACE, "Handler returns error");
-
-                    Ok(Response {
-                        request,
-                        propagate_result: PropagateEventResult::Handled(response),
-                    })
-                }
+                Ok(EventReturn::Cancel) => PropagateEventResult::Rejected,
+                // Handler failures, like finish, are handled responses from the observer.
+                Ok(EventReturn::Finish) | Err(_) => PropagateEventResult::Handled(response),
             };
+            return Ok(Response {
+                request,
+                propagate_result,
+            });
         }
 
-        event!(Level::TRACE, "Request are not pass handlers filters");
-
-        // If all handlers are not pass filters, then we should call common handler
         Ok(Response {
             request,
             propagate_result: PropagateEventResult::Unhandled,
         })
+    }
+}
+
+async fn call_handler<Client>(
+    handler: &mut Handler<Client>,
+    middlewares: &mut InnerMiddlewareManager<Client>,
+    request: &Request<Client>,
+) -> Result<HandlerResponse<Client>, EventErrorKind>
+where
+    Client: Send + Sync + Clone + 'static,
+{
+    match middlewares.middlewares.split_first_mut() {
+        Some((middleware, middlewares)) => {
+            let next = wrap_to_next(
+                handler.service.clone(),
+                middlewares.to_vec().into_boxed_slice(),
+            );
+            match middleware.call((request.clone(), next)).await {
+                Ok(response) => Ok(response),
+                // Handler failures are returned as handled responses by the observer.
+                Err(EventErrorKind::Handler(err)) => Ok(HandlerResponse {
+                    request: request.clone(),
+                    result: Err(err),
+                }),
+                Err(err) => Err(err),
+            }
+        }
+        None => handler.call(request.clone()).await.map_err(Into::into),
     }
 }
 

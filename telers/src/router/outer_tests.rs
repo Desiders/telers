@@ -12,21 +12,476 @@ use crate::{
         telegram::{Handler, HandlerFn},
         EventReturn,
     },
+    filters::Text,
     middlewares::{
-        InnerMiddleware, InnerMiddlewareResponse, InnerNext, OuterMiddleware, OuterNext,
+        InnerMiddleware, InnerMiddlewareResponse, InnerMiddlewareResult, InnerNext,
+        OuterMiddleware, OuterMiddlewareResult, OuterNext,
     },
     types::{ChatPrivate, MessageText, Update, UpdateMessage},
     Bot, Context, Extensions, Request,
 };
 
 use std::{
+    collections::BTreeMap,
     convert::Infallible,
+    fmt,
     future::{ready, Ready},
+    io::{self, Write},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
 };
+use tracing::{
+    field::{Field, Visit},
+    instrument::WithSubscriber as _,
+    subscriber::NoSubscriber,
+    Dispatch, Event, Instrument as _, Subscriber,
+};
+use tracing_subscriber::{
+    layer::{Context as LayerContext, SubscriberExt as _},
+    Layer,
+};
+
+fn trace_subscriber(subscriber: impl Subscriber + Send + Sync + 'static) -> Dispatch {
+    // Include disabled test threads when Tracing caches interest in shared callsites.
+    static DISABLED: OnceLock<Dispatch> = OnceLock::new();
+    DISABLED.get_or_init(|| Dispatch::new(NoSubscriber::new()));
+    Dispatch::new(subscriber)
+}
+
+#[derive(Debug, Default)]
+struct TraceFields(BTreeMap<String, String>);
+
+impl Visit for TraceFields {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        self.0.insert(field.name().to_owned(), format!("{value:?}"));
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0.insert(field.name().to_owned(), value.to_owned());
+    }
+}
+
+#[derive(Clone, Default)]
+struct RoutingTrace(Arc<Mutex<Vec<TraceFields>>>);
+
+impl RoutingTrace {
+    fn contains(&self, message: &str, fields: &[(&str, &str)]) -> bool {
+        self.0.lock().unwrap().iter().any(|event| {
+            event.0.get("message").is_some_and(|value| value == message)
+                && fields
+                    .iter()
+                    .all(|(name, value)| event.0.get(*name).is_some_and(|actual| actual == *value))
+        })
+    }
+}
+
+impl<S> Layer<S> for RoutingTrace
+where
+    S: Subscriber,
+{
+    fn on_event(&self, event: &Event<'_>, _ctx: LayerContext<'_, S>) {
+        if event.metadata().target() != "telers::routing" {
+            return;
+        }
+        let mut fields = TraceFields::default();
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(fields);
+    }
+}
+
+#[derive(Clone, Default)]
+struct TraceWriter(Arc<Mutex<Vec<u8>>>);
+
+impl Write for TraceWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+async fn trace_handler() -> EventReturn {
+    EventReturn::Finish
+}
+
+async fn trace_outer_next(request: Request, next: OuterNext) -> OuterMiddlewareResult {
+    next(request).await
+}
+
+async fn trace_outer_stop(request: Request, _next: OuterNext) -> OuterMiddlewareResult {
+    Ok(Response::new(request, PropagateEventResult::Rejected))
+}
+
+async fn trace_inner_stop(request: Request, next: InnerNext) -> InnerMiddlewareResult {
+    drop(next(request.clone()));
+    Ok(InnerMiddlewareResponse {
+        request,
+        result: Ok(EventReturn::Skip),
+    })
+}
+
+async fn trace_inner_repeat(request: Request, next: InnerNext) -> InnerMiddlewareResult {
+    next(request.clone()).await?;
+    tokio::task::yield_now().await;
+    next(request).await
+}
+
+async fn trace_outer_error(request: Request, _next: OuterNext) -> OuterMiddlewareResult {
+    Err((
+        MiddlewareError::from_display("outer failed").into(),
+        request,
+    ))
+}
+
+async fn trace_inner_error(_request: Request, _next: InnerNext) -> InnerMiddlewareResult {
+    Err(MiddlewareError::from_display("inner failed").into())
+}
+
+fn trace_error_filter(_: &mut Request) -> Ready<Result<bool, FilterError>> {
+    ready(Err(FilterError::from_display("filter failed")))
+}
+
+#[tokio::test]
+async fn test_routing_trace_formats_handled_update_in_one_line() {
+    let output = TraceWriter::default();
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info,telers::routing=trace")
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let mut router = Router::new("root")
+        .include(Router::new("child").on_message(|observer| {
+            observer.register(Handler::new(trace_handler).filter(Text::one("")))
+        }))
+        .configure_default();
+    let response = async {
+        router
+            .propagate_event(UpdateType::Message, test_request())
+            .instrument(tracing::info_span!("feed_update", update_id = 0))
+            .await
+    }
+    .with_subscriber(trace_subscriber(subscriber))
+    .await
+    .unwrap();
+
+    assert_finished(&response);
+    let output = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(output.lines().count(), 1, "{output}");
+    for field in [
+        "telers::routing: Handler returned",
+        "router=\"child\"",
+        "observer=\"message\"",
+        "update_id=0",
+        "handler=\"telers::router::outer_tests::trace_handler\"",
+        "handler_index=0",
+        "outcome=finish",
+    ] {
+        assert!(output.contains(field), "{output}");
+    }
+    assert!(!output.contains("feed_update{"), "{output}");
+    assert!(!output.contains("middleware"), "{output}");
+}
+
+#[tokio::test]
+async fn test_routing_trace_keeps_concurrent_update_contexts() {
+    let trace = RoutingTrace::default();
+    let handler = || async {
+        tokio::task::yield_now().await;
+        EventReturn::Finish
+    };
+    let mut first = configure_router(
+        Router::new("first").on_message(|observer| observer.register(Handler::new(handler))),
+    );
+    let mut second = configure_router(
+        Router::new("second").on_message(|observer| observer.register(Handler::new(handler))),
+    );
+    let second_request = Request {
+        update: Arc::new(Update::Message(UpdateMessage::new(
+            1,
+            MessageText::new(0, 0, ChatPrivate::new(0), ""),
+        ))),
+        ..test_request()
+    };
+    let (first, second) = futures_util::future::join(
+        first.propagate_event(UpdateType::Message, test_request()),
+        second.propagate_event(UpdateType::Message, second_request),
+    )
+    .with_subscriber(trace_subscriber(
+        tracing_subscriber::registry().with(trace.clone()),
+    ))
+    .await;
+
+    assert_finished(&first.unwrap());
+    assert_finished(&second.unwrap());
+    assert_eq!(trace.0.lock().unwrap().len(), 2);
+    assert!(trace.contains(
+        "Handler returned",
+        &[("router", "first"), ("update_id", "0")]
+    ));
+    assert!(trace.contains(
+        "Handler returned",
+        &[("router", "second"), ("update_id", "1")]
+    ));
+}
+
+#[tokio::test]
+async fn test_routing_trace_identifies_rejected_filters() {
+    for common in [false, true] {
+        let trace = RoutingTrace::default();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut router = configure_router(Router::new("root").include(
+            Router::new("child").on_message(|observer| {
+                let observer =
+                    observer.register_inner_middleware(recording_inner_middleware(calls.clone()));
+                let handler = Handler::new(trace_handler);
+                let passing_filter = |_: &mut Request| async { Ok::<_, Infallible>(true) };
+                if common {
+                    observer
+                        .filter(passing_filter)
+                        .filter(Text::one("allowed"))
+                        .register(handler)
+                } else {
+                    observer.register(handler.filter(passing_filter).filter(Text::one("allowed")))
+                }
+            }),
+        ));
+        router
+            .propagate_event(UpdateType::Message, test_request())
+            .with_subscriber(trace_subscriber(
+                tracing_subscriber::registry().with(trace.clone()),
+            ))
+            .await
+            .unwrap();
+
+        assert!(
+            trace.contains(
+                "Filter rejected",
+                &[
+                    ("router", "child"),
+                    ("observer", "message"),
+                    ("filter", "telers::filters::text::Text"),
+                    ("filter_index", "1"),
+                    ("filter_scope", if common { "observer" } else { "handler" }),
+                ]
+            ),
+            "{:?}",
+            trace.0.lock().unwrap()
+        );
+        assert!(!trace.contains("Handler returned", &[]));
+        assert!(calls.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn test_routing_trace_identifies_outer_short_circuit() {
+    let trace = RoutingTrace::default();
+    let mut router = configure_router(
+        Router::new("root")
+            .on_update(|observer| observer.register_outer_middleware(trace_outer_stop))
+            .on_message(|observer| observer.register(Handler::new(trace_handler))),
+    );
+    let response = router
+        .propagate_event(UpdateType::Message, test_request())
+        .with_subscriber(trace_subscriber(
+            tracing_subscriber::registry().with(trace.clone()),
+        ))
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        response.propagate_result,
+        PropagateEventResult::Rejected
+    ));
+    assert!(
+        trace.contains(
+            "Outer middleware returned",
+            &[
+                ("router", "root"),
+                ("observer", "update"),
+                (
+                    "middleware",
+                    "telers::router::outer_tests::trace_outer_stop"
+                ),
+                ("middleware_phase", "outer"),
+                ("next_started", "false"),
+                ("outcome", "rejected"),
+            ]
+        ),
+        "{:?}",
+        trace.0.lock().unwrap()
+    );
+    assert!(!trace.contains("Handler returned", &[]));
+}
+
+#[tokio::test]
+async fn test_routing_trace_identifies_inner_short_circuit_and_sibling() {
+    let trace = RoutingTrace::default();
+    let mut router = configure_router(
+        Router::new("root")
+            .on_update(|observer| observer.register_outer_middleware(trace_outer_next))
+            .include(Router::new("first").on_message(|observer| {
+                observer
+                    .register_inner_middleware(trace_inner_stop)
+                    .register(Handler::new(trace_handler))
+            }))
+            .include(
+                Router::new("second")
+                    .on_message(|observer| observer.register(Handler::new(trace_handler))),
+            ),
+    );
+    let response = router
+        .propagate_event(UpdateType::Message, test_request())
+        .with_subscriber(trace_subscriber(
+            tracing_subscriber::registry().with(trace.clone()),
+        ))
+        .await
+        .unwrap();
+
+    assert_finished(&response);
+    assert!(
+        trace.contains(
+            "Inner middleware returned",
+            &[
+                ("router", "first"),
+                (
+                    "middleware",
+                    "telers::router::outer_tests::trace_inner_stop"
+                ),
+                ("next_started", "false"),
+                ("outcome", "skip"),
+                ("handler_index", "0"),
+            ]
+        ),
+        "{:?}",
+        trace.0.lock().unwrap()
+    );
+    assert!(!trace.contains("Outer middleware returned", &[]));
+    assert!(!trace.contains("Handler returned", &[("router", "first")]));
+    assert!(trace.contains(
+        "Handler returned",
+        &[
+            ("router", "second"),
+            ("handler", "telers::router::outer_tests::trace_handler")
+        ]
+    ));
+}
+
+#[tokio::test]
+async fn test_routing_trace_identifies_filter_errors_and_error_observer() {
+    let trace = RoutingTrace::default();
+    let mut router = configure_router(
+        Router::new("root")
+            .on_message(|observer| {
+                observer.register(Handler::new(trace_handler).filter(trace_error_filter))
+            })
+            .on_error(|observer| observer.register(Handler::new(trace_handler))),
+    );
+    let response = router
+        .propagate_event_with_error_handling(UpdateType::Message, test_request())
+        .with_subscriber(trace_subscriber(
+            tracing_subscriber::registry().with(trace.clone()),
+        ))
+        .await
+        .unwrap();
+
+    assert_finished(&response);
+    assert!(
+        trace.contains(
+            "Filter failed",
+            &[
+                ("router", "root"),
+                ("observer", "message"),
+                ("filter", "telers::router::outer_tests::trace_error_filter"),
+                ("filter_index", "0"),
+            ]
+        ),
+        "{:?}",
+        trace.0.lock().unwrap()
+    );
+    assert!(trace.contains("Handler returned", &[("observer", "error")]));
+}
+
+#[tokio::test]
+async fn test_routing_trace_keeps_repeated_inner_next() {
+    let trace = RoutingTrace::default();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut router = configure_router(
+        Router::new("root")
+            .on_message(|observer| observer.register_inner_middleware(trace_inner_repeat))
+            .include(Router::new("child").on_message(|observer| {
+                observer.register(recording_handler(
+                    calls.clone(),
+                    "handler",
+                    EventReturn::Finish,
+                ))
+            })),
+    );
+    let response = router
+        .propagate_event(UpdateType::Message, test_request())
+        .with_subscriber(trace_subscriber(
+            tracing_subscriber::registry().with(trace.clone()),
+        ))
+        .await
+        .unwrap();
+
+    assert_finished(&response);
+    assert_eq!(*calls.lock().unwrap(), ["handler", "handler"]);
+    assert!(trace.contains(
+        "Handler returned",
+        &[("router", "child"), ("outcome", "finish")]
+    ));
+    assert_eq!(trace.0.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn test_routing_trace_identifies_middleware_errors() {
+    for inner in [false, true] {
+        let trace = RoutingTrace::default();
+        let mut router = configure_router(
+            Router::new("root")
+                .on_message(|observer| {
+                    let observer = observer.register(Handler::new(trace_handler));
+                    if inner {
+                        observer.register_inner_middleware(trace_inner_error)
+                    } else {
+                        observer.register_outer_middleware(trace_outer_error)
+                    }
+                })
+                .on_error(|observer| observer.register(Handler::new(trace_handler))),
+        );
+        let response = router
+            .propagate_event_with_error_handling(UpdateType::Message, test_request())
+            .with_subscriber(trace_subscriber(
+                tracing_subscriber::registry().with(trace.clone()),
+            ))
+            .await
+            .unwrap();
+
+        assert_finished(&response);
+        assert!(trace.contains(
+            if inner {
+                "Inner middleware failed"
+            } else {
+                "Outer middleware failed"
+            },
+            &[
+                ("router", "root"),
+                ("observer", "message"),
+                ("next_started", "false"),
+                ("outcome", "error"),
+            ]
+        ));
+        assert!(!trace.contains("Handler returned", &[("observer", "message")]));
+        assert!(trace.contains("Handler returned", &[("observer", "error")]));
+    }
+}
 
 type CallLog = Arc<Mutex<Vec<&'static str>>>;
 

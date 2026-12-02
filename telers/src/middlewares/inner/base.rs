@@ -10,12 +10,22 @@ use crate::{
     event::{
         service::{service_fn, BoxCloneService, Service},
         telegram::{handler::BoxedCloneHandlerService, HandlerResponse},
+        EventReturn,
     },
+    router::{routing_event, RoutingContext},
     Request,
 };
 
 use futures_util::future::BoxFuture;
-use std::{future::Future, sync::Arc};
+use std::{
+    any::type_name_of_val,
+    future::Future,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+use tracing::{enabled, Level};
 
 pub(crate) type BoxedCloneMiddlewareService<Client> =
     BoxCloneService<(Request<Client>, Next<Client>), MiddlewareResponse<Client>, EventErrorKind>;
@@ -127,11 +137,61 @@ pub(crate) fn boxed_middleware_factory<Client>(
 where
     Client: Send + Sync + 'static,
 {
-    BoxCloneService::new(service_fn(move |(request, next)| {
-        let mut middleware = middleware.clone();
+    let name = type_name_of_val(&middleware);
+    BoxCloneService::new(service_fn(
+        move |(request, next): (Request<Client>, Next<Client>)| {
+            let mut middleware = middleware.clone();
 
-        async move { middleware.call(request, next).await }
-    }))
+            async move {
+                if !enabled!(target: "telers::routing", Level::TRACE) {
+                    return middleware.call(request, next).await;
+                }
+                let next_started = Arc::new(AtomicBool::new(false));
+                let started = next_started.clone();
+                let context = RoutingContext::current();
+                let next: Next<Client> = Box::new(move |request| {
+                    let future = next(request);
+                    let started = started.clone();
+                    Box::pin(async move {
+                        started.store(true, Ordering::Relaxed);
+                        context.scope(future).await
+                    })
+                });
+                let result = middleware.call(request, next).await;
+                let next_started = next_started.load(Ordering::Relaxed);
+                match &result {
+                    Ok(response) => {
+                        let outcome = match &response.result {
+                            Ok(EventReturn::Skip) => "skip",
+                            Ok(EventReturn::Cancel) => "cancel",
+                            Ok(EventReturn::Finish) => "finish",
+                            Err(_) => "error",
+                        };
+                        if !next_started || outcome != "finish" {
+                            routing_event!(
+                                middleware = name,
+                                middleware_phase = "inner",
+                                next_started,
+                                outcome,
+                                "Inner middleware returned",
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        routing_event!(
+                            middleware = name,
+                            middleware_phase = "inner",
+                            next_started,
+                            outcome = "error",
+                            error = %err,
+                            "Inner middleware failed",
+                        );
+                    }
+                }
+                result
+            }
+        },
+    ))
 }
 
 #[cfg(test)]

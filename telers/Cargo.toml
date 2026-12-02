@@ -20,7 +20,13 @@ rustls-tls = ["reqwest/rustls"]
 
 # Deser replaces Serde throughout the library when enabled.
 deser = ["telers-methods/deser", "telers-types/deser", "dep:deser", "dep:deser-json"]
-serde = ["telers-methods/serde", "telers-types/serde", "dep:serde", "dep:serde_json", "dep:serde_with"]
+serde = [
+    "telers-methods/serde",
+    "telers-types/serde",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:serde_with",
+]
 
 # Include all possible features
 full = ["storages", "default-signal"]
@@ -90,6 +96,7 @@ tracing = { version = "0.1", default-features = false, features = ["attributes",
 criterion = { version = "0.7", features = ["async_tokio"] }
 serde_json = "1.0"
 tokio-test = "0.4"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "registry", "std"] }
 
 [[bench]]
 name = "core"
