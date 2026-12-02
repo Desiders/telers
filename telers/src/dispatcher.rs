@@ -869,7 +869,7 @@ mod tests {
         methods::TelegramMethod as _,
         middlewares::{InnerNext, OuterNext},
         router::Router,
-        serialization::{json, to_value},
+        serialization::{as_array, json, to_value},
         types::{Chat, ChatPrivate, Message, MessageText, UpdateGuestMessage, UpdateMessage, User},
     };
 
@@ -951,7 +951,7 @@ mod tests {
         let dispatcher = Dispatcher::from_router(Bot::<Reqwest>::default(), router);
         let method = GetUpdates::new().allowed_updates(dispatcher.allowed_updates);
         let value = to_value(&method).unwrap();
-        let allowed_updates = value["allowed_updates"].as_array().unwrap();
+        let allowed_updates = as_array(&value["allowed_updates"]).unwrap();
 
         assert_eq!(allowed_updates.len(), UpdateType::all().len());
         for update_type in UpdateType::all() {
