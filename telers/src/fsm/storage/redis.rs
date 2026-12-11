@@ -1,6 +1,6 @@
 use super::{Error, Storage, StorageKey};
 
-use crate::serialization::{DeserializeOwned, Serialize};
+use crate::serialization::{self, DeserializeOwned, Serialize, Value as JsonValue};
 use deadpool_redis::{Config, ConfigError, Connection, CreatePoolError, Pool, PoolError, Runtime};
 use redis::{IntoConnectionInfo, RedisError};
 use std::{
@@ -430,7 +430,7 @@ impl<K: KeyBuilder + Clone> Storage for Redis<K> {
 
         Span::current().record("key", key.as_ref());
 
-        let plain_json = crate::serialization::to_string(
+        let plain_json = serialization::to_string(
             &data
                 .into_iter()
                 .map(|(k, v)| (k.as_ref().to_owned(), v))
@@ -501,28 +501,13 @@ impl<K: KeyBuilder + Clone> Storage for Redis<K> {
                 Error::new(format!("Failed to get data. Storage key: {key}"), err)
             })?;
 
-        let mut data = match plain_json {
-            Some(ref plain_json) => crate::serialization::from_str(plain_json).map_err(|err| {
-                event!(
-                    Level::ERROR,
-                    error = %err,
-                    json = %plain_json,
-                    "Failed to deserialize data",
-                );
-
-                Error::new(
-                    format!("Failed to deserialize data. Storage key: {key}"),
-                    err,
-                )
-            })?,
-            None => HashMap::with_capacity(1),
-        };
+        let mut data = deserialize_data::<JsonValue>(&key, plain_json.as_deref())?;
 
         Span::current().record("value_key", value_key.as_ref());
 
         data.insert(
-            value_key.as_ref(),
-            crate::serialization::to_value(&value).map_err(|err| {
+            value_key.as_ref().into(),
+            serialization::to_value(&value).map_err(|err| {
                 event!(Level::ERROR, error = %err, "Failed to convert value to JSON value");
 
                 Error::new(
@@ -534,7 +519,7 @@ impl<K: KeyBuilder + Clone> Storage for Redis<K> {
 
         Span::current().record("data", field::debug(&data));
 
-        let plain_json = crate::serialization::to_string(&data).map_err(|err| {
+        let plain_json = serialization::to_string(&data).map_err(|err| {
             event!(Level::ERROR, error = %err, "Failed to serialize data");
 
             Error::new(format!("Failed to serialize data. Storage key: {key}"), err)
@@ -588,22 +573,7 @@ impl<K: KeyBuilder + Clone> Storage for Redis<K> {
                 Error::new(format!("Failed to get data. Storage key: {key}"), err)
             })?;
 
-        match plain_json {
-            Some(ref plain_json) => crate::serialization::from_str(plain_json).map_err(|err| {
-                event!(
-                    Level::ERROR,
-                    error = %err,
-                    json = %plain_json,
-                    "Failed to deserialize data",
-                );
-
-                Error::new(
-                    format!("Failed to deserialize data. Storage key: {key}"),
-                    err,
-                )
-            }),
-            None => Ok(HashMap::default()),
-        }
+        deserialize_data(&key, plain_json.as_deref())
     }
 
     /// Get value from the data for specified key and value key
@@ -645,50 +615,26 @@ impl<K: KeyBuilder + Clone> Storage for Redis<K> {
                 Error::new(format!("Failed to get data. Storage key: {key}"), err)
             })?;
 
-        match plain_json {
-            Some(ref plain_json) => {
-                let mut data: HashMap<Box<str>, crate::serialization::Value> =
-                    crate::serialization::from_str(plain_json).map_err(|err| {
-                        event!(
-                            Level::ERROR,
-                            error = %err,
-                            json = %plain_json,
-                            "Failed to deserialize data",
-                        );
+        let mut data = deserialize_data::<JsonValue>(&key, plain_json.as_deref())?;
+        let Some(value) = data.remove(value_key.as_ref()) else {
+            return Ok(None);
+        };
 
-                        Error::new(
-                            format!("Failed to deserialize data. Storage key: {key}"),
-                            err,
-                        )
-                    })?;
+        let value_str = serialization::to_string(&value).unwrap_or_default();
+        let value = serialization::from_value(value).map_err(|err| {
+            event!(
+                Level::ERROR,
+                error = %err,
+                value = %value_str,
+                "Failed to convert JSON value to value",
+            );
 
-                match data.remove(value_key.as_ref()) {
-                    Some(value) => {
-                        let value_str = crate::serialization::to_string(&value).unwrap_or_default();
-                        let res = crate::serialization::from_value(value)
-                            .map_err(|err| {
-                                event!(
-                                    Level::ERROR,
-                                    error = %err,
-                                    value = %value_str,
-                                    "Failed to convert JSON value to value",
-                                );
-
-                                Error::new(
-                                    format!(
-                                        "Failed to convert JSON value to value. Storage key: {key}"
-                                    ),
-                                    err,
-                                )
-                            })
-                            .map(Some);
-                        res
-                    }
-                    None => Ok(None),
-                }
-            }
-            None => Ok(None),
-        }
+            Error::new(
+                format!("Failed to convert JSON value to value. Storage key: {key}"),
+                err,
+            )
+        })?;
+        Ok(Some(value))
     }
 
     /// Remove data for specified key
@@ -720,9 +666,43 @@ impl<K: KeyBuilder + Clone> Storage for Redis<K> {
     }
 }
 
+fn deserialize_data<Value: DeserializeOwned>(
+    key: &str,
+    plain_json: Option<&str>,
+) -> Result<HashMap<Box<str>, Value>, Error> {
+    let Some(plain_json) = plain_json else {
+        return Ok(HashMap::new());
+    };
+
+    // Escaped JSON object keys need to be decoded into owned strings.
+    serialization::from_str(plain_json).map_err(|err| {
+        event!(
+            Level::ERROR,
+            error = %err,
+            json = %plain_json,
+            "Failed to deserialize data",
+        );
+
+        Error::new(
+            format!("Failed to deserialize data. Storage key: {key}"),
+            err,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{KeyBuilder, KeyBuilderImpl, Part, StorageKey};
+    use super::{deserialize_data, KeyBuilder, KeyBuilderImpl, Part, StorageKey};
+    use crate::serialization::{self, Value};
+
+    #[test]
+    fn stored_data_accepts_escaped_keys() {
+        let json = r#"{"line\nbreak":42}"#;
+        let mut data = deserialize_data::<Value>("fsm:data", Some(json)).unwrap();
+        let value = data.remove("line\nbreak").unwrap();
+
+        assert_eq!(serialization::from_value::<u64>(value).unwrap(), 42);
+    }
 
     fn key(message_thread_id: Option<i64>, business_connection_id: Option<&str>) -> StorageKey {
         StorageKey {
