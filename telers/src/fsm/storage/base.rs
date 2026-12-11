@@ -85,6 +85,10 @@ impl From<Error> for MiddlewareError {
 }
 
 /// Storage is used to store state and data of the user
+///
+/// Data values use the traits from [`crate::serialization`], which selects Deser
+/// when the `deser` feature is enabled and Serde otherwise.
+///
 /// # Notes
 /// Storage is part of the FSM pattern,
 /// don't use it for other purposes like database and store user data not related with state machine
