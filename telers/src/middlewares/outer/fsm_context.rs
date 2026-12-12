@@ -55,40 +55,10 @@ impl<S> FSMContext<S> {
         }
     }
 
-    /// Serialize updates for the same conversation, including state filters and handlers.
+    /// Process one update per conversation at a time. Disabled by default.
     ///
-    /// By default, updates run concurrently. Register this middleware once on
-    /// the update observer so one lock covers all event types and child routers.
-    /// The conversation key follows [`strategy`](Self::strategy) and [`destiny`](Self::destiny).
-    ///
-    /// With `memory-storage`, share the isolation instance across routers.
-    ///
-    /// ```rust
-    /// # #[cfg(feature = "memory-storage")]
-    /// # {
-    /// use telers::{
-    ///     fsm::{MemoryEventIsolation, MemoryStorage},
-    ///     middlewares::outer::FSMContext,
-    ///     Router,
-    /// };
-    ///
-    /// let fsm = FSMContext::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new());
-    /// let router: Router = Router::new("main").on_update_middleware(fsm);
-    /// # }
-    /// ```
-    ///
-    /// With `redis-storage`, derive the lock from the same storage and key builder.
-    ///
-    /// ```rust
-    /// # #[cfg(feature = "redis-storage")]
-    /// # {
-    /// use telers::{fsm::RedisStorage, middlewares::outer::FSMContext};
-    ///
-    /// let storage = RedisStorage::new("redis://127.0.0.1/").unwrap();
-    /// let isolation = storage.event_isolation();
-    /// let fsm = FSMContext::new(storage).isolation(isolation);
-    /// # }
-    /// ```
+    /// Share a `MemoryEventIsolation` in one process or use `storage.event_isolation()` for Redis.
+    #[inline]
     #[must_use]
     pub fn isolation<I: EventIsolation>(self, isolation: I) -> FSMContext<S, I> {
         FSMContext {

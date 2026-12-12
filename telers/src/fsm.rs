@@ -14,8 +14,13 @@
 //! # #[cfg(feature = "memory-storage")]
 //! # {
 //! use telers::{
-//!     enums::MessageType, filters, fsm::MemoryStorage, middlewares::outer, prelude::*,
-//!     types::MessageText, FSMContext, State,
+//!     enums::MessageType,
+//!     filters,
+//!     fsm::{MemoryEventIsolation, MemoryStorage},
+//!     middlewares::outer,
+//!     prelude::*,
+//!     types::MessageText,
+//!     FSMContext, State,
 //! };
 //!
 //! type Form = FSMContext<MemoryStorage>;
@@ -38,8 +43,9 @@
 //!     Ok(())
 //! }
 //!
+//! let fsm = outer::FSMContext::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new());
 //! let router: Router = Router::new("form")
-//!     .on_update_middleware(outer::FSMContext::new(MemoryStorage::new()))
+//!     .on_update_middleware(fsm)
 //!     .on_message(|o| {
 //!         o.register(Handler::new(ask).filter(filters::CommandStart::default()))
 //!             .register(
@@ -61,16 +67,8 @@
 //! at a later step. [`set_previous_state`](Context::set_previous_state) goes back
 //! one step. [`finish`](Context::finish) clears both the state history and data.
 //!
-//! # Concurrent updates
-//!
-//! By default, two updates can read the same state and both run the same step.
-//! Enable [event isolation](crate::middlewares::outer::FSMContext::isolation)
-//! to let one update at a time read the state, run filters and finish its handler.
-//! Other conversations can still run concurrently.
-//!
-//! Use `MemoryEventIsolation` for one process or `storage.event_isolation()`
-//! on Redis when several workers share state. Register the middleware once
-//! with [`Router::on_update_middleware`](crate::Router::on_update_middleware).
+//! [Event isolation](crate::middlewares::outer::FSMContext::isolation) makes the next
+//! update wait for the previous handler before reading the conversation's state.
 //!
 //! # Who shares a conversation?
 //!

@@ -88,15 +88,12 @@ impl From<Error> for MiddlewareError {
     }
 }
 
-/// Serializes updates for the same conversation. Clones must share the same locks.
-///
-/// The FSM middleware acquires the lock before loading state and releases it
-/// after routing. A cancelled update drops the guard without calling `unlock`.
+/// Serializes updates per conversation. Clones must share the same locks.
 pub trait EventIsolation: Clone {
     /// Whether this policy needs a lock around routing.
     const ENABLED: bool = true;
 
-    /// Keeps the key locked until released or dropped.
+    /// Cancellation drops the guard without calling [`unlock`](Self::unlock).
     type Guard: Send;
 
     /// Whether a nested observer would wait for the lock already held by this update.
