@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use telers::types::CallbackQuery;
 
-use crate::entities::{ChatEvent, Context, DataMap, EventContext};
+use crate::entities::{ChatEvent, Context, DataMap, EventContext, RenderContext};
 
 /// Runtime data available while resolving a keyboard callback.
 ///
@@ -25,6 +25,17 @@ pub struct ClickContext {
 }
 
 impl ClickContext {
+    pub(crate) fn from_render_context(render: RenderContext, callback_data: &str) -> Self {
+        Self {
+            context: render.context,
+            callback_data: callback_data.to_owned(),
+            event: render.event,
+            event_context: render.event_context,
+            runtime_context: render.runtime_context,
+            data: render.data,
+        }
+    }
+
     #[inline]
     #[must_use]
     pub fn new(
@@ -89,6 +100,24 @@ mod tests {
         entities::{ChatEvent, Context, EventContext},
         future::BoxFuture,
     };
+
+    #[tokio::test]
+    async fn click_reuses_render_context_and_getter_data() {
+        use crate::entities::{DataMap, RenderContext};
+        use std::sync::Arc;
+
+        let ctx = Context::new("", "state", Default::default());
+        let data = DataMap::from([("name".into(), "Alex".into())]);
+        RenderContext::with_test(&ctx, &data, |render| {
+            Box::pin(async move {
+                let click = ClickContext::from_render_context(render.clone(), "td:id:pick");
+                assert!(Arc::ptr_eq(&click.context, &render.context));
+                assert!(Arc::ptr_eq(&click.data, &render.data));
+                assert!(Arc::ptr_eq(&click.runtime_context, &render.runtime_context));
+            })
+        })
+        .await;
+    }
 
     impl ClickContext {
         #[allow(dead_code)]

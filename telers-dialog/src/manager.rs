@@ -6,9 +6,9 @@ use crate::{
     errors::DialogError,
     message_manager::MessageManager,
     registry::DialogRegistry,
-    widgets::{media::MediaId, ButtonAction, ClickContext},
+    widgets::{callback_intent_id, media::MediaId, ButtonAction, ClickContext},
 };
-use std::{collections::BTreeMap, mem};
+use std::{collections::BTreeMap, mem, sync::Arc};
 use telers::{
     client::Session,
     enums::ReplyMarkupType,
@@ -47,32 +47,28 @@ struct ActionOutcome {
 
 impl DialogStorage {
     fn current_stack_mut(&mut self) -> &mut Stack {
-        let stack_id = self
-            .selected_stack
-            .as_deref()
-            .unwrap_or(&self.current_stack);
-        let id = if stack_id.is_empty() {
-            DEFAULT_STACK_ID
-        } else {
-            stack_id
-        };
-        self.stacks.entry(id.to_string()).or_insert_with(|| Stack {
-            id: id.to_string(),
+        let id = self.selected_stack.as_ref().unwrap_or(&self.current_stack);
+        self.stacks.entry(id.clone()).or_insert_with(|| Stack {
+            id: id.clone(),
             ..Stack::default()
         })
     }
 
     fn current_stack(&self) -> Option<&Stack> {
-        let stack_id = self
-            .selected_stack
-            .as_deref()
-            .unwrap_or(&self.current_stack);
-        let id = if stack_id.is_empty() {
-            DEFAULT_STACK_ID
-        } else {
-            stack_id
-        };
+        let id = self.selected_stack.as_ref().unwrap_or(&self.current_stack);
         self.stacks.get(id)
+    }
+
+    fn current_context(&self) -> Option<(&Stack, &Context)> {
+        let stack = self.current_stack()?;
+        let ctx = self.contexts.get(stack.last_intent_id()?)?;
+        Some((stack, ctx))
+    }
+
+    fn active_intent(&self, intent_id: &str) -> Option<(&Stack, &Context)> {
+        let ctx = self.contexts.get(intent_id)?;
+        let stack = self.stacks.get(&ctx.stack_id)?;
+        (ctx.id == intent_id && stack.last_intent_id()? == intent_id).then_some((stack, ctx))
     }
 }
 
@@ -244,32 +240,37 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         ShowMode::Edit
     }
 
-    /// Load dialog storage from FSM.
-    async fn load_storage(&self) -> Result<DialogStorage, DialogError> {
-        let mut storage = self
+    fn render_context(&self, ctx: &Context) -> RenderContext {
+        RenderContext {
+            context: Arc::new(ctx.clone()),
+            data: Arc::new(base_data(ctx)),
+            event: Arc::new(self.event.clone()),
+            event_context: Arc::new(self.event_context().clone()),
+            runtime_context: Arc::new(self.context.clone()),
+        }
+    }
+
+    async fn read_storage(&self) -> Result<DialogStorage, DialogError> {
+        Ok(self
             .fsm
             .get_value::<_, DialogStorage>(STORAGE_KEY)
             .await
             .map_err(Into::into)?
-            .unwrap_or_default();
-        let event_stack = match &self.event {
-            ChatEvent::DialogUpdateEvent(event) => event.stack_id.clone(),
-            ChatEvent::CallbackQuery(callback) => callback.data.as_deref().and_then(|data| {
-                let mut parts = data.splitn(4, ':');
-                (parts.next() == Some("td")).then_some(())?;
-                let context = storage.contexts.get(parts.next()?)?;
-                let stack = storage.stacks.get(&context.stack_id)?;
-                (stack.last_intent_id() == Some(context.id.as_str()))
-                    .then(|| context.stack_id.clone())
-            }),
+            .unwrap_or_default())
+    }
+
+    async fn load_storage(&self) -> Result<DialogStorage, DialogError> {
+        let mut storage = self.read_storage().await?;
+        let target = self.target_stack.as_deref().or_else(|| match &self.event {
+            ChatEvent::DialogUpdateEvent(event) => event.stack_id.as_deref(),
+            ChatEvent::CallbackQuery(callback) => {
+                let intent_id = callback_intent_id(callback.data.as_deref()?)?;
+                let (_, ctx) = storage.active_intent(intent_id)?;
+                Some(ctx.stack_id.as_str())
+            }
             _ => None,
-        };
-        storage.selected_stack = Some(
-            self.target_stack
-                .clone()
-                .or(event_stack)
-                .unwrap_or_else(|| DEFAULT_STACK_ID.to_owned()),
-        );
+        });
+        storage.selected_stack = Some(target.unwrap_or(DEFAULT_STACK_ID).to_owned());
         Ok(storage)
     }
 
@@ -282,10 +283,7 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         Ok(())
     }
 
-    fn resolve_dialog(
-        &self,
-        state: &str,
-    ) -> Result<std::sync::Arc<dyn crate::dialog::Dialog>, DialogError> {
+    fn resolve_dialog(&self, state: &str) -> Result<Arc<dyn crate::dialog::Dialog>, DialogError> {
         self.registry
             .find_by_state(state)
             .ok_or(DialogError::DialogNotFound)
@@ -329,11 +327,7 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
     /// # Errors
     /// Returns storage errors.
     pub async fn has_context(&self) -> Result<bool, DialogError> {
-        let storage = self.load_storage().await?;
-        Ok(storage
-            .current_stack()
-            .and_then(Stack::last_intent_id)
-            .is_some_and(|id| storage.contexts.contains_key(id)))
+        Ok(self.load_storage().await?.current_context().is_some())
     }
 
     /// Get current dialog context.
@@ -342,13 +336,10 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
     /// - If there is no current context.
     /// - If storage error occurs.
     pub async fn current_context(&self) -> Result<Context, DialogError> {
-        let storage = self.load_storage().await?;
-        let stack = storage.current_stack().ok_or(DialogError::NoContext)?;
-        let intent_id = stack.last_intent_id().ok_or(DialogError::NoContext)?;
-        storage
-            .contexts
-            .get(intent_id)
-            .cloned()
+        self.load_storage()
+            .await?
+            .current_context()
+            .map(|(_, ctx)| ctx.clone())
             .ok_or(DialogError::NoContext)
     }
 
@@ -686,21 +677,18 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         let Some(data) = callback_query.data.as_deref() else {
             return Ok(false);
         };
-        let mut parts = data.splitn(4, ':');
-        if parts.next() != Some("td") {
-            return Ok(false);
-        }
-        let Some(intent_id) = parts.next() else {
+        let Some(intent_id) = callback_intent_id(data) else {
             return Ok(false);
         };
-        let storage = self.load_storage().await?;
-        let Some(context) = storage.contexts.get(intent_id) else {
+        let storage = self.read_storage().await?;
+        let Some((stack, ctx)) = storage.active_intent(intent_id) else {
             return Ok(false);
         };
-        let Some(stack) = storage.stacks.get(&context.stack_id) else {
-            return Ok(false);
-        };
-        if stack.last_intent_id() != Some(intent_id) {
+        if self
+            .target_stack
+            .as_ref()
+            .is_some_and(|target| target != &ctx.stack_id)
+        {
             return Ok(false);
         }
         if let (Some(expected_chat), Some(message)) =
@@ -725,57 +713,21 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
                 return Ok(false);
             }
         }
-        if self
-            .target_stack
-            .as_ref()
-            .is_some_and(|target| target != &context.stack_id)
-        {
-            return Ok(false);
-        }
-        self.clone()
-            .for_stack(context.stack_id.clone())
-            .handle_callback_query_inner(bot, callback_query)
-            .await
-    }
-
-    async fn handle_callback_query_inner<Client: Session>(
-        &self,
-        bot: &Bot<Client>,
-        callback_query: CallbackQuery,
-    ) -> Result<bool, DialogError> {
-        let Some(callback_data) = callback_query.data.as_deref() else {
-            trace!("Callback query has no data");
-            return Ok(false);
-        };
-        debug!(callback_data = %callback_data, "Handle dialog callback query");
-        let ctx = match self.current_context().await {
-            Ok(ctx) => ctx,
-            Err(DialogError::NoContext) => {
-                trace!("Ignoring callback because no active dialog context exists");
-                return Ok(false);
-            }
-            Err(err) => return Err(err),
-        };
-        if crate::widgets::parse_callback_data(&ctx, callback_data).is_none() {
-            trace!("Ignoring callback from another intent or outside dialog scope");
-            return Ok(false);
-        }
-        let event_ctx = self.event_context();
-        let storage = self.load_storage().await?;
-        let stack = storage.current_stack().ok_or(DialogError::NoContext)?;
-        self.check_access(stack, Some(&ctx), event_ctx)?;
+        debug!(callback_data = %data, "Handle dialog callback query");
+        self.check_access(stack, Some(ctx), self.event_context())?;
         let dialog = self.resolve_dialog(&ctx.state)?;
-        let render_ctx = RenderContext::new(&ctx, &base_data(&ctx), &self.event, event_ctx)
-            .with_runtime_context(&self.context);
-        let render_ctx = dialog.load_data(&ctx.state, &render_ctx).await?;
-        let click = ClickContext::new(&ctx, callback_data, &self.event, event_ctx, &self.context)
-            .with_data((*render_ctx.data).clone());
+        let render_ctx = dialog
+            .load_data(&ctx.state, &self.render_context(ctx))
+            .await?;
+        let click = ClickContext::from_render_context(render_ctx, data);
         let Some(action) = dialog.handle_callback(&ctx.state, &click).await else {
             trace!(state = %ctx.state, "Callback does not belong to current dialog");
             return Ok(false);
         };
         self.answer_callback(bot, &callback_query).await?;
-        self.apply_button_action(bot, action)
+        self.clone()
+            .for_stack(ctx.stack_id.clone())
+            .apply_button_action(bot, action)
             .await
             .map(|outcome| outcome.handled)
     }
@@ -792,20 +744,14 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         message: Message,
     ) -> Result<bool, DialogError> {
         debug!(message_id = message.message_id(), "Handle dialog message");
-        let ctx = match self.current_context().await {
-            Ok(ctx) => ctx,
-            Err(DialogError::NoContext) => {
-                trace!("Ignoring message because no active dialog context exists");
-                return Ok(false);
-            }
-            Err(err) => return Err(err),
-        };
-        let event_ctx = self.event_context();
         let storage = self.load_storage().await?;
-        let stack = storage.current_stack().ok_or(DialogError::NoContext)?;
-        self.check_access(stack, Some(&ctx), event_ctx)?;
+        let Some((stack, ctx)) = storage.current_context() else {
+            trace!("Ignoring message because no active dialog context exists");
+            return Ok(false);
+        };
+        self.check_access(stack, Some(ctx), self.event_context())?;
         let dialog = self.resolve_dialog(&ctx.state)?;
-        let Some(action) = dialog.handle_message(&ctx.state, &ctx, message).await else {
+        let Some(action) = dialog.handle_message(&ctx.state, ctx, message).await else {
             trace!(state = %ctx.state, "Message does not belong to current dialog");
             return Ok(false);
         };
@@ -1168,29 +1114,16 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         debug!(show_mode = ?show_mode, "Render and show current dialog");
         let event_ctx = self.event_context();
         let mut storage = self.load_storage().await?;
-        let stack = storage.current_stack().ok_or(DialogError::NoContext)?;
-        let intent_id = stack
-            .last_intent_id()
-            .ok_or(DialogError::NoContext)?
-            .to_string();
-        let ctx = storage
-            .contexts
-            .get(&intent_id)
-            .cloned()
-            .ok_or(DialogError::NoContext)?;
-        self.check_access(stack, Some(&ctx), event_ctx)?;
+        let (stack, ctx) = storage.current_context().ok_or(DialogError::NoContext)?;
+        self.check_access(stack, Some(ctx), event_ctx)?;
         let override_mode = show_mode.unwrap_or(self.show_mode);
         if override_mode == ShowMode::NoUpdate {
             return Ok(stack.last_message_id);
         }
-        let dialog = self
-            .registry
-            .find_by_state(&ctx.state)
-            .ok_or(DialogError::DialogNotFound)?;
-        let data = base_data(&ctx);
-        let render_ctx = RenderContext::new(&ctx, &data, &self.event, event_ctx)
-            .with_runtime_context(&self.context);
-        let render_ctx = dialog.load_data(&ctx.state, &render_ctx).await?;
+        let dialog = self.resolve_dialog(&ctx.state)?;
+        let render_ctx = dialog
+            .load_data(&ctx.state, &self.render_context(ctx))
+            .await?;
         let msg = dialog
             .render(&ctx.state, &render_ctx)
             .await
@@ -1878,10 +1811,15 @@ mod tests {
             .start(&bot, "parent", Value::default(), StartMode::Normal)
             .await
             .unwrap();
-        let callback =
-            CallbackQuery::new("callback", test_user(), "instance").data("td:stale:visible");
-
-        assert!(!manager.handle_callback_query(&bot, callback).await.unwrap());
+        let ctx = manager.current_context().await.unwrap();
+        for data in [
+            "td:stale:visible".to_owned(),
+            format!("td:{}", ctx.id),
+            format!("other:{}:visible", ctx.id),
+        ] {
+            let callback = CallbackQuery::new("callback", test_user(), "instance").data(data);
+            assert!(!manager.handle_callback_query(&bot, callback).await.unwrap());
+        }
         assert_eq!(getter_calls.load(Ordering::SeqCst), 1);
     }
 

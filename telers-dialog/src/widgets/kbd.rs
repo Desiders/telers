@@ -27,7 +27,7 @@ mod stateful_select;
 mod when;
 
 pub(crate) use base::MultiKeyboard;
-pub(crate) use callback::{format_callback_data, parse_callback_data};
+pub(crate) use callback::{callback_intent_id, format_callback_data, parse_callback_data};
 pub(crate) use select::render_button_row;
 
 pub use action::ButtonAction;
