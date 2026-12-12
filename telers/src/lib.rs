@@ -65,7 +65,7 @@
 //! | Feature | Enables |
 //! | --- | --- |
 //! | `memory-storage` | In-memory [FSM storage](fsm::storage) |
-//! | `redis-storage` | Redis for [FSM storage](fsm::storage) and shared [rate limits](middlewares::inner::throttling) |
+//! | `redis-storage` | Redis for [FSM storage](fsm::storage) and shared [rate limits](throttling) |
 //! | `storages` | Both storage backends |
 //! | `signal`, `default-signal` | A shutdown future, or automatic signal handling respectively |
 //! | `full` | `storages` and `default-signal` |
@@ -101,6 +101,7 @@ pub mod middlewares;
 pub mod prelude;
 pub mod request;
 pub mod router;
+pub mod throttling;
 mod type_extractors;
 pub mod types;
 pub mod utils;

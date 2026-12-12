@@ -1,22 +1,8 @@
-use super::{IdPair, ThrottledInfo};
+use super::Storage;
+use crate::throttling::{IdPair, ThrottledInfo};
 
-use std::{collections::HashMap, convert::Infallible, future::Future, sync::Arc, time::Duration};
+use std::{collections::HashMap, convert::Infallible, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::Instant};
-
-/// Throttling state shared by clones of the middleware.
-pub trait Storage: Clone + Send + Sync + 'static {
-    type Error: Into<anyhow::Error>;
-
-    /// Atomically allow the first request for a bot and peer, returning `None`.
-    /// Return [`ThrottledInfo`] for later requests without extending the interval.
-    /// A zero interval disables throttling.
-    fn check(
-        &self,
-        bot_id: i64,
-        key: IdPair,
-        rate: Duration,
-    ) -> impl Future<Output = Result<Option<ThrottledInfo>, Self::Error>> + Send;
-}
 
 #[derive(Debug)]
 struct Window {
@@ -26,12 +12,12 @@ struct Window {
 }
 
 /// In-process limits shared by clones. Each new store starts empty.
-#[derive(Debug, Clone, Default)]
-pub struct MemoryStorage {
+#[derive(Debug, Default, Clone)]
+pub struct Memory {
     windows: Arc<Mutex<HashMap<(i64, IdPair), Window>>>,
 }
 
-impl MemoryStorage {
+impl Memory {
     #[inline]
     #[must_use]
     pub fn new() -> Self {
@@ -39,7 +25,7 @@ impl MemoryStorage {
     }
 }
 
-impl Storage for MemoryStorage {
+impl Storage for Memory {
     type Error = Infallible;
 
     async fn check(

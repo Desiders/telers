@@ -1,25 +1,11 @@
-//! The strategies of the [`Throttling`](super::Throttling) middleware, which decide which ids of
-//! an update form the key the last call of a peer is remembered by: a user in a chat, a whole chat,
-//! a user in a thread and so on.
+//! Decide which users, chats, topics and business connections share a rate limit.
 
-/// Which peer IDs form the throttling key.
-///
-/// # Variants
-/// * [`Strategy::UserInChat`] - `user_id` + `chat_id`
-/// * [`Strategy::Chat`] - `chat_id` + `chat_id`
-/// * [`Strategy::GlobalUser`] - `user_id` + `user_id`
-/// * [`Strategy::UserInThread`] - `user_id` + `chat_id` + `message_thread_id`
-/// * [`Strategy::ChatThread`] - `chat_id` + `chat_id` + `message_thread_id`
-///
-/// Strategies with `business_connection_id` field:
-/// * [`Strategy::UserInChatAndConnection`] - `user_id` + `chat_id` + `business_connection_id`
-/// * [`Strategy::ChatAndConnection`] - `chat_id` + `chat_id` + `business_connection_id`
-/// * [`Strategy::GlobalUserAndConnection`] - `user_id` + `user_id` + `business_connection_id`
-/// * [`Strategy::UserInThreadAndConnection`] - `user_id` + `chat_id` + `message_thread_id` + `business_connection_id`
-/// * [`Strategy::ChatThreadAndConnection`] - `chat_id` + `chat_id` + `message_thread_id` + `business_connection_id`
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// The scope of a rate limit. By default, each user has a separate limit in each chat.
+/// Variants ending in `AndConnection` also distinguish business connections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Strategy {
     /// `user_id` + `chat_id`
+    #[default]
     UserInChat,
     /// `chat_id` + `chat_id`
     Chat,
@@ -29,6 +15,7 @@ pub enum Strategy {
     UserInThread,
     /// `chat_id` + `chat_id` + `message_thread_id`
     ChatThread,
+
     /// `user_id` + `chat_id` + `business_connection_id`
     UserInChatAndConnection,
     /// `chat_id` + `chat_id` + `business_connection_id`
@@ -53,6 +40,7 @@ pub struct IdPair {
 
 impl Strategy {
     /// Build the throttling key from peer IDs.
+    #[inline]
     #[must_use]
     pub fn apply(
         self,

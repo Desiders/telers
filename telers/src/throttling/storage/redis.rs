@@ -1,10 +1,15 @@
-use super::{IdPair, Storage, ThrottledInfo};
-use crate::utils::create_redis_pool;
+use super::{Error, Storage};
+use crate::{
+    throttling::{IdPair, ThrottledInfo},
+    utils::create_redis_pool,
+};
 
-use anyhow::Context as _;
 use deadpool_redis::{Connection, Pool, PoolError};
 use redis::{IntoConnectionInfo, RedisError};
 use std::{sync::Arc, time::Duration};
+use tracing::{event, instrument, Level, Span};
+
+const DEFAULT_PREFIX: &str = "throttling";
 
 const CHECK: &str = r"
     if redis.call('SET', KEYS[1], 0, 'NX', 'PX', ARGV[1]) then
@@ -18,10 +23,7 @@ const CHECK: &str = r"
 ///
 /// ```no_run
 /// use std::time::Duration;
-/// use telers::{
-///     middlewares::inner::{throttling::RedisStorage, Throttling},
-///     Router,
-/// };
+/// use telers::{middlewares::inner::Throttling, throttling::RedisStorage, Router};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let storage = RedisStorage::new("redis://127.0.0.1/")?.with_prefix("messages");
@@ -32,33 +34,39 @@ const CHECK: &str = r"
 /// # }
 /// ```
 #[derive(Clone)]
-pub struct RedisStorage {
+pub struct Redis {
     pool: Pool,
     prefix: Arc<str>,
 }
 
-impl RedisStorage {
+impl Redis {
     /// # Errors
     /// Returns an error if the Redis connection information is invalid.
     pub fn new<T>(connection_info: T) -> Result<Self, RedisError>
     where
         T: IntoConnectionInfo,
     {
+        let connection_info = connection_info.into_connection_info()?;
+        let pool = create_redis_pool(connection_info)?;
+
         Ok(Self {
-            pool: create_redis_pool(connection_info.into_connection_info()?)?,
-            prefix: "throttling".into(),
+            pool,
+            prefix: DEFAULT_PREFIX.into(),
         })
     }
 
     /// Use different prefixes for independent limits. Defaults to `throttling`.
     #[inline]
     #[must_use]
-    pub fn with_prefix(mut self, prefix: impl Into<Arc<str>>) -> Self {
-        self.prefix = prefix.into();
-        self
+    pub fn with_prefix(self, prefix: impl Into<Arc<str>>) -> Self {
+        Self {
+            prefix: prefix.into(),
+            ..self
+        }
     }
 
-    fn key(&self, bot_id: i64, peer: &IdPair) -> String {
+    #[must_use]
+    fn build_key(&self, bot_id: i64, peer: &IdPair) -> String {
         let mut key = format!("{}:{bot_id}:{}:{}", self.prefix, peer.chat_id, peer.user_id);
         if let Some(thread) = peer.message_thread_id {
             key.push_str(":t");
@@ -76,9 +84,10 @@ impl RedisStorage {
     }
 }
 
-impl Storage for RedisStorage {
-    type Error = anyhow::Error;
+impl Storage for Redis {
+    type Error = Error;
 
+    #[instrument(skip_all, fields(key))]
     async fn check(
         &self,
         bot_id: i64,
@@ -89,11 +98,18 @@ impl Storage for RedisStorage {
             return Ok(None);
         }
 
-        let key = self.key(bot_id, &key);
-        let mut connection = self
-            .get_connection()
-            .await
-            .context("Failed to get redis connection for throttling")?;
+        let key = self.build_key(bot_id, &key);
+        Span::current().record("key", &key);
+
+        let mut connection = self.get_connection().await.map_err(|err| {
+            event!(Level::ERROR, error = %err, "Failed to get redis connection");
+
+            Error::new(
+                format!("Failed to get redis connection. Storage key: {key}"),
+                err,
+            )
+        })?;
+
         let (exceeded_count, time_left) = redis::cmd("EVAL")
             .arg(CHECK)
             .arg(1)
@@ -101,7 +117,14 @@ impl Storage for RedisStorage {
             .arg(rate.as_nanos().div_ceil(1_000_000))
             .query_async::<(u64, u64)>(&mut connection)
             .await
-            .context("Failed to check throttling limit")?;
+            .map_err(|err| {
+                event!(Level::ERROR, error = %err, "Failed to check throttling limit");
+
+                Error::new(
+                    format!("Failed to check throttling limit. Storage key: {key}"),
+                    err,
+                )
+            })?;
 
         Ok((exceeded_count > 0).then_some(ThrottledInfo {
             exceeded_count,
@@ -112,17 +135,38 @@ impl Storage for RedisStorage {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::middlewares::inner::Strategy;
+    use super::{Redis, Storage};
+    use crate::throttling::Strategy;
+
+    use std::time::Duration;
 
     #[test]
     fn thread_and_business_ids_do_not_share_a_key() {
-        let storage = RedisStorage::new("redis://127.0.0.1/").unwrap();
+        let storage = Redis::new("redis://127.0.0.1/").unwrap();
         let strategy = Strategy::UserInThreadAndConnection;
         let thread = strategy.apply(10, 20, Some(3), None);
         let connection = strategy.apply(10, 20, None, Some("3".into()));
 
-        assert_ne!(storage.key(1, &thread), storage.key(1, &connection));
-        assert_ne!(storage.key(1, &thread), storage.key(2, &thread));
+        assert_ne!(
+            storage.build_key(1, &thread),
+            storage.build_key(1, &connection)
+        );
+        assert_ne!(storage.build_key(1, &thread), storage.build_key(2, &thread));
+    }
+
+    #[tokio::test]
+    async fn connection_errors_include_the_storage_key() {
+        let storage = Redis::new("redis://127.0.0.1/").unwrap();
+        storage.pool.close();
+        let key = Strategy::UserInChat.apply(10, 20, None, None);
+        let err = storage
+            .check(1, key, Duration::from_secs(5))
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "Storage error: Failed to get redis connection. Storage key: throttling:1:10:20"
+        );
     }
 }
