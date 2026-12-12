@@ -206,14 +206,14 @@ where
             Ok(guard) => guard,
             Err(err) => return Err((middleware_error(err), request)),
         };
-        let lock = Arc::new(ActiveLock {
+        let active_lock = Arc::new(ActiveLock {
             isolation: self.isolation.clone(),
             key: context.shared_key(),
         });
-        locks.push(Arc::downgrade(&lock));
+        locks.push(Arc::downgrade(&active_lock));
 
         let result = route(request, context, next).await;
-        drop(lock);
+        drop(active_lock);
 
         match (result, self.isolation.unlock(guard).await) {
             (Ok(response), Err(err)) => Err((middleware_error(err), response.request)),

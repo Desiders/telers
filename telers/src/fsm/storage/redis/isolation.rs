@@ -1,9 +1,9 @@
-use super::{KeyBuilder, KeyBuilderImpl, Redis};
+use super::{Database, KeyBuilder, Redis};
 use crate::fsm::{storage::Error, EventIsolation, StorageKey};
 
 use deadpool_redis::{Connection, Pool, PoolError};
 use getrandom::fill;
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 use tokio::{runtime::Handle, time::sleep};
 use tracing::{event, instrument, Level};
 
@@ -19,19 +19,21 @@ const RELEASE: &str = r"
 
 /// Redis locks expire after 60 seconds, even if the handler is still running.
 #[derive(Clone)]
-pub struct RedisEventIsolation<K = KeyBuilderImpl> {
+pub struct RedisEventIsolation {
     pool: Pool,
-    key_builder: K,
+    database: Arc<Database>,
+    key_builder: Arc<dyn KeyBuilder>,
 }
 
-impl<K: KeyBuilder + Clone> Redis<K> {
+impl<K: KeyBuilder + Clone + 'static> Redis<K> {
     /// Isolate events using this storage's pool and key builder.
     #[inline]
     #[must_use]
-    pub fn event_isolation(&self) -> RedisEventIsolation<K> {
+    pub fn event_isolation(&self) -> RedisEventIsolation {
         RedisEventIsolation {
             pool: self.pool.clone(),
-            key_builder: self.key_builder.clone(),
+            database: self.database.clone(),
+            key_builder: Arc::new(self.key_builder.clone()),
         }
     }
 }
@@ -135,11 +137,12 @@ impl Lease {
     }
 }
 
-impl<K: KeyBuilder + Clone> EventIsolation for RedisEventIsolation<K> {
+impl EventIsolation for RedisEventIsolation {
     type Guard = RedisGuard;
 
     fn same_lock(&self, key: &StorageKey, other: &Self, other_key: &StorageKey) -> bool {
-        self.key_builder.lock_key(key) == other.key_builder.lock_key(other_key)
+        self.database == other.database
+            && self.key_builder.lock_key(key) == other.key_builder.lock_key(other_key)
     }
 
     async fn lock(&self, key: &StorageKey) -> Result<Self::Guard, Error> {
@@ -181,7 +184,8 @@ impl<K: KeyBuilder + Clone> EventIsolation for RedisEventIsolation<K> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EventIsolation, KeyBuilder, KeyBuilderImpl, Lease, Redis, StorageKey};
+    use super::{EventIsolation, KeyBuilder, Lease, Redis, StorageKey};
+    use crate::fsm::storage::redis::KeyBuilderImpl;
 
     use std::{env, process, time::Duration};
     use tokio::time::timeout;

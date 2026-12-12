@@ -97,6 +97,7 @@ pub trait EventIsolation: Clone {
     type Guard: Send;
 
     /// Whether a nested observer would wait for the lock already held by this update.
+    /// Override this if separate instances can lock the same key independently.
     fn same_lock(&self, key: &StorageKey, _other: &Self, other_key: &StorageKey) -> bool {
         key == other_key
     }

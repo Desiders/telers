@@ -6,10 +6,11 @@ use super::{Error, Storage, StorageKey};
 
 use crate::serialization::{self, DeserializeOwned, Serialize, Value as JsonValue};
 use deadpool_redis::{Config, ConfigError, Connection, CreatePoolError, Pool, PoolError, Runtime};
-use redis::{IntoConnectionInfo, RedisError};
+use redis::{ConnectionAddr, IntoConnectionInfo, RedisError};
 use std::{
     collections::HashMap,
     fmt::{self, Debug, Display, Formatter},
+    sync::Arc,
 };
 use tracing::{event, field, instrument, Level, Span};
 
@@ -122,26 +123,7 @@ impl KeyBuilderImpl {
             ..self
         }
     }
-}
 
-impl Default for KeyBuilderImpl {
-    #[inline]
-    fn default() -> Self {
-        Self::new(DEFAULT_PREFIX, DEFAULT_SEPARATOR, true, true)
-    }
-}
-
-impl KeyBuilder for KeyBuilderImpl {
-    fn build(&self, key: &StorageKey, part: Part) -> Box<str> {
-        self.build_part(key, part.as_str())
-    }
-
-    fn lock_key(&self, key: &StorageKey) -> Box<str> {
-        self.build_part(key, "lock")
-    }
-}
-
-impl KeyBuilderImpl {
     fn build_part(&self, key: &StorageKey, part: &str) -> Box<str> {
         let bot_id = key.bot_id.to_string();
         let chat_id = key.chat_id.to_string();
@@ -183,10 +165,34 @@ impl KeyBuilderImpl {
     }
 }
 
+impl Default for KeyBuilderImpl {
+    #[inline]
+    fn default() -> Self {
+        Self::new(DEFAULT_PREFIX, DEFAULT_SEPARATOR, true, true)
+    }
+}
+
+impl KeyBuilder for KeyBuilderImpl {
+    fn build(&self, key: &StorageKey, part: Part) -> Box<str> {
+        self.build_part(key, part.as_str())
+    }
+
+    fn lock_key(&self, key: &StorageKey) -> Box<str> {
+        self.build_part(key, "lock")
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Database {
+    addr: ConnectionAddr,
+    db: i64,
+}
+
 /// This is a thread-safe storage implementation for redis
 #[derive(Clone)]
 pub struct Redis<K = KeyBuilderImpl> {
     pool: Pool,
+    database: Arc<Database>,
     key_builder: K,
 }
 
@@ -200,7 +206,12 @@ impl<K: KeyBuilder> Redis<K> {
     where
         T: IntoConnectionInfo,
     {
-        let config = Config::from_connection_info(connection_info.into_connection_info()?);
+        let connection_info = connection_info.into_connection_info()?;
+        let database = Database {
+            addr: connection_info.addr().clone(),
+            db: connection_info.redis_settings().db(),
+        };
+        let config = Config::from_connection_info(connection_info);
         let pool = match config.create_pool(Some(Runtime::Tokio1)) {
             Ok(pool) => pool,
             Err(err) => match err {
@@ -222,6 +233,7 @@ impl<K: KeyBuilder> Redis<K> {
 
         Ok(Self {
             pool,
+            database: Arc::new(database),
             key_builder,
         })
     }
