@@ -7,7 +7,9 @@
 //! | Navigate between windows | [`InlineKeyboard`], [`Button::next`], [`Button::back`] |
 //! | Choose one or more items | [`Select`], [`Radio`], [`Multiselect`] |
 //! | Collect a date, time or number | [`Calendar`], [`TimeSelect`], [`Counter`] |
-//! | Read text or a specific message type | [`TextInput`], [`MessageInput`] |
+//! | Repeat a keyboard for each item | [`ListGroup`] |
+//! | Offer reply buttons or remove them | [`ReplyKeyboard`], [`ReplyKeyboardRemove`] |
+//! | Read and filter messages | [`TextInput`], [`MessageInput`], [`CombinedInput`] |
 //! | Request contact details or a location | [`RequestContact`], [`RequestLocation`] |
 //! | Show a photo or other media | [`StaticMedia`], [`DynamicMedia`] |
 //!
@@ -38,24 +40,31 @@ pub(super) use input::MultiInput;
 pub(super) use kbd::MultiKeyboard;
 pub(crate) use widget::ensure_widgets;
 
-pub use input::{Input, MessageInput, MessageInputContext, TextInput, TextInputContext};
+pub use input::{
+    CombinedInput, FilteredInput, Input, InputFilter, InputFilterContext, MessageInput,
+    MessageInputContext, TextInput, TextInputContext,
+};
 pub use kbd::{
-    sync_scroll, sync_scrolls, BaseScroll, Button, ButtonAction, ButtonStyle, Calendar,
-    CalendarAppearance, CalendarAppearanceBuilder, CalendarBuilder, CalendarButtonKind,
+    sync_scroll, sync_scrolls, BaseScroll, Button, ButtonAction, ButtonAppearance, ButtonStyle,
+    Calendar, CalendarAppearance, CalendarAppearanceBuilder, CalendarBuilder, CalendarButtonKind,
     CalendarConfig, CalendarDate, CalendarScope, CalendarScopeRows, CalendarState,
     CalendarUserConfig, CalendarViewContext, CalendarViews, CalendarViewsBuilder, Checkbox,
     ClickContext, Counter, CurrentPage, FirstPage, ForceReply, Group, InlineKeyboard, Keyboard,
-    LastPage, Multiselect, NextPage, NumberedPager, OnPageChanged, PageChange, PageDirection,
-    PagerBinding, PrevPage, Radio, RequestContact, RequestLocation, RequestPoll, Scroll,
-    ScrollingGroup, Select, SelectClickContext, StubScroll, StubScrollPages, SwitchPage,
-    TimeSelect, Toggle, WhenCondition, WhenContext,
+    KeyboardGroup, LastPage, ListGroup, Multiselect, NextPage, NumberedPager, OnPageChanged,
+    OnStateChanged, PageChange, PageDirection, PagerBinding, PrevPage, Radio, ReplyButton,
+    ReplyKeyboard, ReplyKeyboardRemove, RequestContact, RequestLocation, RequestPoll, Scroll,
+    ScrollingGroup, Select, SelectClickContext, StateChange, StubScroll, StubScrollPages,
+    SwitchPage, TimeSelect, Toggle, WhenCondition, WhenContext,
 };
 pub use link_preview::{LinkPreview, LinkPreviewWidget};
 pub use media::{
     DynamicMedia, InMemoryMediaIdStorage, Media, MediaAttachment, MediaContentType, MediaId,
     MediaIdStorage, MediaScroll, StaticMedia,
 };
-pub use text::{Case, FnText, FormatText, ListText, MultiText, Progress, ScrollingText, Text};
+pub use text::{
+    Case, ConditionalText, FirstText, FnText, FormatText, ListText, MultiText, Progress,
+    ScrollingText, Text,
+};
 #[cfg(feature = "template")]
 pub use text::{TemplateEnvBuilder, TemplateText};
 pub use widget::{fn_text, format_text, input, keyboard, link_preview, media, text, WidgetKind};

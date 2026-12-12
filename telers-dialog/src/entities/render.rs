@@ -16,6 +16,8 @@ pub struct RenderContext {
     pub event: Arc<ChatEvent>,
     /// Normalized event metadata used for target chat/thread routing.
     pub event_context: Arc<EventContext>,
+    /// Request data supplied by middleware and filters.
+    pub runtime_context: Arc<telers::Context>,
 }
 
 impl RenderContext {
@@ -32,7 +34,25 @@ impl RenderContext {
             data: Arc::new(data.clone()),
             event: Arc::new(event.clone()),
             event_context: Arc::new(event_context.clone()),
+            runtime_context: Arc::new(telers::Context::default()),
         }
+    }
+
+    #[must_use]
+    pub fn with_runtime_context(mut self, runtime_context: &telers::Context) -> Self {
+        self.runtime_context = Arc::new(runtime_context.clone());
+        self
+    }
+
+    #[must_use]
+    pub fn with_data(mut self, data: DataMap) -> Self {
+        self.data = Arc::new(data);
+        self
+    }
+
+    #[must_use]
+    pub fn runtime_data<T: 'static>(&self, key: &'static str) -> Option<&T> {
+        self.runtime_context.get(key)
     }
 }
 
@@ -59,8 +79,7 @@ mod tests {
                     .from(User::new(10, false, "tester"))
                     .into(),
             );
-            let event_context =
-                EventContext::<Reqwest>::new(Bot::<Reqwest>::default(), event.clone());
+            let event_context = EventContext::new(Bot::<Reqwest>::default(), event.clone());
             let render_ctx = RenderContext::new(ctx, data, &event, &event_context);
 
             render(render_ctx).await

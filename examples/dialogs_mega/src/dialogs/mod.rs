@@ -7,10 +7,12 @@
 pub mod button_actions;
 pub mod buttons;
 pub mod calendar;
+pub mod composition;
 pub mod counter;
 pub mod inputs;
 pub mod layouts;
 pub mod link_preview;
+pub mod list_groups;
 pub mod main_menu;
 pub mod media;
 pub mod multiwidget;

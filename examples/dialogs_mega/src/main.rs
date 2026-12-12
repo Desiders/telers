@@ -40,6 +40,7 @@ fn registry() -> DialogRegistry {
         .and_then(|r| r.register(dialogs::selects::dialog()))
         .and_then(|r| r.register(dialogs::multiwidget::dialog()))
         .and_then(|r| r.register(dialogs::counter::dialog()))
+        .and_then(|r| r.register(dialogs::composition::dialog()))
         .and_then(|r| r.register(dialogs::calendar::dialog()))
         .and_then(|r| r.register(dialogs::switch::dialog()))
         .and_then(|r| r.register(dialogs::reply_kbd::dialog()))
@@ -47,6 +48,7 @@ fn registry() -> DialogRegistry {
         .and_then(|r| r.register(dialogs::buttons::dialog()))
         .and_then(|r| r.register(dialogs::button_actions::dialog()))
         .and_then(|r| r.register(dialogs::link_preview::dialog()))
+        .and_then(|r| r.register(dialogs::list_groups::dialog()))
         .and_then(|r| r.register(dialogs::media::dialog()))
         .expect("all mega dialogs register without duplicate states")
 }

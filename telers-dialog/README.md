@@ -146,13 +146,18 @@ pub fn dialog() -> impl Dialog {
 For more, check out the [example below][examples/dialogs_mega] and the [source][source].
 
 ## Widgets
- - **Text**: `text`, `FormatText`, `FnText`, `ListText` (with optional pagination), `ScrollingText`, `MultiText`, `Case`, `Progress`, and `TemplateText` behind the `template` feature.
- - **Keyboard**: `InlineKeyboard`, `Group`, `Button` with `ButtonStyle`, `Select`, `WhenCondition`, `ForceReply`, and the request widgets `RequestContact`, `RequestLocation` and `RequestPoll`.
- - **Stateful widgets**: `Checkbox`, `Counter`, `Multiselect`, `Radio`, `TimeSelect` and `Toggle`. They keep their state in the dialog, so they survive restarts.
- - **Paging and scrolling**: `ScrollingGroup`, `NumberedPager`, `FirstPage`, `PrevPage`, `CurrentPage`, `NextPage`, `LastPage`, `SwitchPage`, `StubScroll`, `sync_scroll`.
- - **Calendar**: `Calendar` with `CalendarConfig` and `CalendarAppearance` for custom labels and views.
- - **Input**: `TextInput` and `MessageInput`, for multi step forms.
- - **Media and previews**: `StaticMedia`, `DynamicMedia`, `MediaScroll`, and `LinkPreview`.
+
+| Task | Widgets |
+| --- | --- |
+| Display data | `text`, `FormatText`, `FnText`, `ListText`, `Progress`, `TemplateText` with the `template` feature |
+| Combine or hide text | `MultiText`, `Case`, `Text::when`, `FirstText` |
+| Build inline rows | `InlineKeyboard`, `Button`, `Group`, `KeyboardGroup`, `ListGroup` for repeated rows with independent item state |
+| Control visibility and style | `WhenCondition`, `ButtonStyle`, `ButtonAppearance` |
+| Collect selections | `Select`, `Checkbox`, `Counter`, `Radio`, `Multiselect`, `Toggle`, `TimeSelect`, `Calendar` |
+| Page through content | `ScrollingGroup`, `ScrollingText`, `NumberedPager`, standalone page buttons, `StubScroll`, `sync_scroll` |
+| Handle input | `MessageInput`, `TextInput` with a custom parser, `CombinedInput` with async filters, `ForceReply` |
+| Request a reply | `ReplyKeyboard`, `ReplyButton`, `ReplyKeyboardRemove`, `RequestContact`, `RequestLocation`, `RequestPoll` |
+| Send media and previews | `StaticMedia`, `DynamicMedia`, `MediaScroll`, `LinkPreview` |
 
 ## Examples
  - [Dialogs mega][examples/dialogs_mega]. One bot that demonstrates every widget: a root menu that starts each feature dialog, and every screen returns with `Button::done`.
