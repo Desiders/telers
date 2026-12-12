@@ -93,16 +93,23 @@ impl<Kbd, ItemsGetter, ItemsIter, Item, IdGetter, Id>
 
     fn scoped_context(&self, ctx: &Context, item_id: &str) -> Context {
         let prefix = self.item_prefix(item_id);
-        let mut scoped = ctx.clone();
-        scoped.widget_data = ctx
+        let widget_data = ctx
             .widget_data
-            .iter()
-            .filter_map(|(key, value)| {
+            .range(prefix.clone()..)
+            .map_while(|(key, value)| {
                 key.strip_prefix(&prefix)
                     .map(|key| (key.to_owned(), value.clone()))
             })
             .collect();
-        scoped
+        Context {
+            id: ctx.id.clone(),
+            stack_id: ctx.stack_id.clone(),
+            state: ctx.state.clone(),
+            start_data: ctx.start_data.clone(),
+            dialog_data: ctx.dialog_data.clone(),
+            widget_data,
+            access_settings: ctx.access_settings.clone(),
+        }
     }
 
     fn page_range(&self, total: usize, page: usize) -> std::ops::Range<usize> {
@@ -143,14 +150,14 @@ fn split_item_callback(payload: &str) -> Option<(&str, &str)> {
     Some((item_id, callback))
 }
 
-fn scope_action(action: ButtonAction, prefix: &str, parent_widgets: &mut DataMap) -> ButtonAction {
+fn scope_action(action: ButtonAction, prefix: &str, parent_widgets: &DataMap) -> ButtonAction {
     scope_action_in_context(action, prefix, parent_widgets, &mut true)
 }
 
 fn scope_action_in_context(
     action: ButtonAction,
     prefix: &str,
-    parent_widgets: &mut DataMap,
+    parent_widgets: &DataMap,
     scoped: &mut bool,
 ) -> ButtonAction {
     match action {
@@ -173,26 +180,21 @@ fn scope_action_in_context(
         ButtonAction::SetWidgetValue {
             key,
             value,
-        } => {
-            let key = format!("{prefix}{key}");
-            parent_widgets.insert(key.clone(), value.clone());
-            ButtonAction::set_widget_value(key, value)
-        }
-        ButtonAction::ExtendWidgetData(data) => {
-            let scoped = data
-                .into_iter()
+        } => ButtonAction::set_widget_value(format!("{prefix}{key}"), value),
+        ButtonAction::ExtendWidgetData(data) => ButtonAction::ExtendWidgetData(
+            data.into_iter()
                 .map(|(key, value)| (format!("{prefix}{key}"), value))
-                .collect::<DataMap>();
-            parent_widgets.extend(scoped.clone());
-            ButtonAction::ExtendWidgetData(scoped)
-        }
+                .collect(),
+        ),
         ButtonAction::SetWidgetData(data) => {
-            parent_widgets.retain(|key, _| !key.starts_with(prefix));
-            parent_widgets.extend(
-                data.into_iter()
-                    .map(|(key, value)| (format!("{prefix}{key}"), value)),
-            );
-            ButtonAction::SetWidgetData(parent_widgets.clone())
+            let other_widgets = parent_widgets
+                .iter()
+                .filter(|(key, _)| !key.starts_with(prefix))
+                .map(|(key, value)| (key.clone(), value.clone()));
+            let widgets = data
+                .into_iter()
+                .map(|(key, value)| (format!("{prefix}{key}"), value));
+            ButtonAction::SetWidgetData(other_widgets.chain(widgets).collect())
         }
         other => other,
     }
@@ -251,7 +253,7 @@ where
         let range = self.page_range(items.len(), self.get_page(ctx));
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
-        for (pos, item) in items.iter().enumerate() {
+        for (pos, item) in items[..range.end].iter().enumerate() {
             let item_id = (self.id_getter)(item).to_string();
             if !seen.insert(item_id.clone()) {
                 warn!(
@@ -365,7 +367,7 @@ where
         let (item_id, inner_callback) = split_item_callback(payload)?;
         let items = (self.items_getter)(data).into_iter().collect::<Vec<_>>();
         let range = self.page_range(items.len(), self.get_page(ctx));
-        let (pos, item) = items
+        let (pos, item) = items[..range.end]
             .iter()
             .enumerate()
             .find(|(_, item)| (self.id_getter)(item).to_string() == item_id)?;
@@ -394,7 +396,7 @@ where
         Some(scope_action(
             action,
             &self.item_prefix(item_id),
-            &mut ctx.widget_data.clone(),
+            &ctx.widget_data,
         ))
     }
 }
@@ -611,6 +613,34 @@ mod tests {
             })
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn later_pages_do_not_resolve_item_ids() {
+        let ctx = context();
+        let group = ListGroup::builder("list")
+            .page_size(1)
+            .items_getter(|_data| ["a", "b"])
+            .id_getter(|item| {
+                assert_eq!(*item, "a");
+                *item
+            })
+            .kbd(
+                InlineKeyboard::builder()
+                    .row([Button::next("pick", "Pick")])
+                    .build(),
+            )
+            .build();
+
+        let markup = group
+            .render_keyboard_for_test(&ctx, &DataMap::new())
+            .await
+            .unwrap();
+        assert_eq!(markup.inline_keyboard().unwrap().len(), 1);
+        assert!(group
+            .handle_callback_for_test(&ctx, &format!("td:{}:list:@1:b:pick", ctx.id))
+            .await
+            .is_none());
     }
 
     #[tokio::test]
@@ -899,9 +929,8 @@ mod tests {
     }
 
     #[test]
-    fn replacement_actions_preserve_other_items_and_preceding_chain_mutations() {
-        let mut parent =
-            DataMap::from([("other".into(), json!(1)), ("scope:old".into(), json!(2))]);
+    fn replacement_actions_only_reset_the_current_item() {
+        let parent = DataMap::from([("other".into(), json!(1)), ("scope:old".into(), json!(2))]);
         let action = scope_action(
             ButtonAction::chain([
                 ButtonAction::set_widget_value("before", true),
@@ -909,26 +938,27 @@ mod tests {
                 ButtonAction::extend_widget_data([("after", 4)]),
             ]),
             "scope:",
-            &mut parent,
+            &parent,
         );
-        assert_eq!(parent.get("other"), Some(&json!(1)));
-        assert_eq!(parent.get("scope:new"), Some(&json!(3)));
-        assert_eq!(parent.get("scope:after"), Some(&json!(4)));
-        assert!(!parent.contains_key("scope:old"));
-        assert!(!parent.contains_key("scope:before"));
         let ButtonAction::Chain(actions) = action else {
             panic!("expected chain");
         };
         let ButtonAction::SetWidgetData(data) = &actions[1] else {
             panic!("expected replacement");
         };
-        assert_eq!(data.get("other"), Some(&json!(1)));
-        assert!(!data.contains_key("scope:after"));
+        assert_eq!(
+            data,
+            &DataMap::from([("other".into(), json!(1)), ("scope:new".into(), json!(3))])
+        );
+        let ButtonAction::ExtendWidgetData(data) = &actions[2] else {
+            panic!("expected extension");
+        };
+        assert_eq!(data, &DataMap::from([("scope:after".into(), json!(4))]));
     }
 
     #[test]
     fn item_scope_ends_after_navigation_to_another_intent() {
-        let mut parent = DataMap::from([("other".into(), json!(1))]);
+        let parent = DataMap::from([("other".into(), json!(1))]);
         let action = scope_action(
             ButtonAction::chain([
                 ButtonAction::set_widget_value("before", true),
@@ -939,7 +969,7 @@ mod tests {
                 ButtonAction::set_widget_data(DataMap::from([("destination".into(), json!(3))])),
             ]),
             "scope:",
-            &mut parent,
+            &parent,
         );
         let ButtonAction::Chain(actions) = action else {
             panic!("expected chain");
@@ -959,12 +989,11 @@ mod tests {
             panic!("expected replacement");
         };
         assert_eq!(data, &DataMap::from([("destination".into(), json!(3))]));
-        assert!(!parent.contains_key("after"));
     }
 
     #[test]
     fn starting_an_independent_stack_keeps_the_current_item_scope() {
-        let mut parent = DataMap::new();
+        let parent = DataMap::new();
         let action = scope_action(
             ButtonAction::chain([
                 ButtonAction::start(
@@ -975,7 +1004,7 @@ mod tests {
                 ButtonAction::set_widget_value("after", true),
             ]),
             "scope:",
-            &mut parent,
+            &parent,
         );
         let ButtonAction::Chain(actions) = action else {
             panic!("expected chain");
@@ -984,7 +1013,6 @@ mod tests {
             &actions[1],
             ButtonAction::SetWidgetValue { key, .. } if key == "scope:after"
         ));
-        assert_eq!(parent.get("scope:after"), Some(&json!(true)));
     }
 
     #[tokio::test]
