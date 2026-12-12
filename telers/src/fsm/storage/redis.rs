@@ -1,11 +1,16 @@
+mod isolation;
+
+pub use isolation::{RedisEventIsolation, RedisGuard};
+
 use super::{Error, Storage, StorageKey};
 
 use crate::serialization::{self, DeserializeOwned, Serialize, Value as JsonValue};
 use deadpool_redis::{Config, ConfigError, Connection, CreatePoolError, Pool, PoolError, Runtime};
-use redis::{IntoConnectionInfo, RedisError};
+use redis::{ConnectionAddr, IntoConnectionInfo, RedisError};
 use std::{
     collections::HashMap,
     fmt::{self, Debug, Display, Formatter},
+    sync::Arc,
 };
 use tracing::{event, field, instrument, Level, Span};
 
@@ -44,6 +49,13 @@ pub trait KeyBuilder: Send + Sync {
     /// Redis key for specified key and part
     #[must_use]
     fn build(&self, key: &StorageKey, part: Part) -> Box<str>;
+
+    /// Build a separate lock key for updates sharing this state.
+    /// Custom builders inherit the same grouping as their state keys.
+    #[must_use]
+    fn lock_key(&self, key: &StorageKey) -> Box<str> {
+        format!("{}:lock", self.build(key, Part::States)).into()
+    }
 }
 
 /// This is a default key builder implementation
@@ -111,17 +123,8 @@ impl KeyBuilderImpl {
             ..self
         }
     }
-}
 
-impl Default for KeyBuilderImpl {
-    #[inline]
-    fn default() -> Self {
-        Self::new(DEFAULT_PREFIX, DEFAULT_SEPARATOR, true, true)
-    }
-}
-
-impl KeyBuilder for KeyBuilderImpl {
-    fn build(&self, key: &StorageKey, part: Part) -> Box<str> {
+    fn build_part(&self, key: &StorageKey, part: &str) -> Box<str> {
         let bot_id = key.bot_id.to_string();
         let chat_id = key.chat_id.to_string();
         let user_id = key.user_id.to_string();
@@ -156,16 +159,40 @@ impl KeyBuilder for KeyBuilderImpl {
         }
 
         parts.push(&user_id);
-        parts.push(part.as_str());
+        parts.push(part);
 
         parts.join(self.separator).into_boxed_str()
     }
+}
+
+impl Default for KeyBuilderImpl {
+    #[inline]
+    fn default() -> Self {
+        Self::new(DEFAULT_PREFIX, DEFAULT_SEPARATOR, true, true)
+    }
+}
+
+impl KeyBuilder for KeyBuilderImpl {
+    fn build(&self, key: &StorageKey, part: Part) -> Box<str> {
+        self.build_part(key, part.as_str())
+    }
+
+    fn lock_key(&self, key: &StorageKey) -> Box<str> {
+        self.build_part(key, "lock")
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Database {
+    addr: ConnectionAddr,
+    db: i64,
 }
 
 /// This is a thread-safe storage implementation for redis
 #[derive(Clone)]
 pub struct Redis<K = KeyBuilderImpl> {
     pool: Pool,
+    database: Arc<Database>,
     key_builder: K,
 }
 
@@ -179,7 +206,12 @@ impl<K: KeyBuilder> Redis<K> {
     where
         T: IntoConnectionInfo,
     {
-        let config = Config::from_connection_info(connection_info.into_connection_info()?);
+        let connection_info = connection_info.into_connection_info()?;
+        let database = Database {
+            addr: connection_info.addr().clone(),
+            db: connection_info.redis_settings().db(),
+        };
+        let config = Config::from_connection_info(connection_info);
         let pool = match config.create_pool(Some(Runtime::Tokio1)) {
             Ok(pool) => pool,
             Err(err) => match err {
@@ -201,6 +233,7 @@ impl<K: KeyBuilder> Redis<K> {
 
         Ok(Self {
             pool,
+            database: Arc::new(database),
             key_builder,
         })
     }
@@ -727,6 +760,22 @@ mod tests {
         assert_ne!(only_thread, only_business);
         assert_eq!(&*only_thread, "fsm:default:1:1:t2:3:states");
         assert_eq!(&*only_business, "fsm:default:1:1:b2:3:states");
+    }
+
+    #[test]
+    fn lock_keys_follow_the_state_namespace() {
+        let builder = KeyBuilderImpl::new("shop", "/", false, false);
+        let key = key(Some(5), Some("abc"));
+        let mut alias = key.clone().destiny("cart");
+        alias.bot_id = 42;
+
+        assert_eq!(&*builder.lock_key(&key), "shop/1/t5/babc/3/lock");
+        assert_eq!(builder.lock_key(&key), builder.lock_key(&alias));
+        assert_ne!(builder.lock_key(&key), builder.build(&key, Part::States));
+        assert_ne!(builder.lock_key(&key), builder.build(&key, Part::Data));
+
+        let default = KeyBuilderImpl::default();
+        assert_ne!(default.lock_key(&key), default.lock_key(&alias));
     }
 
     #[test]

@@ -14,8 +14,13 @@
 //! # #[cfg(feature = "memory-storage")]
 //! # {
 //! use telers::{
-//!     enums::MessageType, filters, fsm::MemoryStorage, middlewares::outer, prelude::*,
-//!     types::MessageText, FSMContext, State,
+//!     enums::MessageType,
+//!     filters,
+//!     fsm::{MemoryEventIsolation, MemoryStorage},
+//!     middlewares::outer,
+//!     prelude::*,
+//!     types::MessageText,
+//!     FSMContext, State,
 //! };
 //!
 //! type Form = FSMContext<MemoryStorage>;
@@ -38,8 +43,9 @@
 //!     Ok(())
 //! }
 //!
+//! let fsm = outer::FSMContext::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new());
 //! let router: Router = Router::new("form")
-//!     .on_update_middleware(outer::FSMContext::new(MemoryStorage::new()))
+//!     .on_update_middleware(fsm)
 //!     .on_message(|o| {
 //!         o.register(Handler::new(ask).filter(filters::CommandStart::default()))
 //!             .register(
@@ -61,6 +67,9 @@
 //! at a later step. [`set_previous_state`](Context::set_previous_state) goes back
 //! one step. [`finish`](Context::finish) clears both the state history and data.
 //!
+//! [Event isolation](crate::middlewares::outer::FSMContext::isolation) makes the next
+//! update wait for the previous handler before reading the conversation's state.
+//!
 //! # Who shares a conversation?
 //!
 //! Set [`strategy`](crate::middlewares::outer::FSMContext::strategy) on the middleware.
@@ -81,11 +90,13 @@ pub mod storage;
 pub mod strategy;
 
 pub use context::Context;
-pub use storage::{Storage, StorageKey};
+pub use storage::{DisabledEventIsolation, EventIsolation, Storage, StorageKey};
 pub use strategy::Strategy;
 
 #[cfg(feature = "redis-storage")]
-pub use storage::{KeyBuilderImpl as RedisDefaultKeyBuilder, Redis as RedisStorage};
+pub use storage::{
+    KeyBuilderImpl as RedisDefaultKeyBuilder, Redis as RedisStorage, RedisEventIsolation,
+};
 
 #[cfg(feature = "memory-storage")]
-pub use storage::Memory as MemoryStorage;
+pub use storage::{Memory as MemoryStorage, MemoryEventIsolation};

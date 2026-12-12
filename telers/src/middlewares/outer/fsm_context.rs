@@ -3,21 +3,33 @@ use crate::{
     context::Context as RequestContext,
     errors::{EventErrorKind, MiddlewareError},
     fsm::{
-        storage::base::{StorageKey, DEFAULT_DESTINY},
-        strategy::Strategy,
-        Context, Storage,
+        storage::{base::DEFAULT_DESTINY, Error as StorageError},
+        Context, DisabledEventIsolation, EventIsolation, Storage, StorageKey, Strategy,
     },
     types::{Chat, User},
     Request,
 };
 
-use std::fmt::{self, Debug, Formatter};
-use tracing::instrument;
+use std::{
+    fmt::{self, Debug, Formatter},
+    sync::{Arc, Weak},
+};
+use tracing::{event, instrument, Level};
+
+// An update and its nested observers share locks. Cloning the request must not
+// keep them alive when the error observer runs.
+type ActiveLocks<I> = Vec<Weak<ActiveLock<I>>>;
+
+struct ActiveLock<I> {
+    isolation: I,
+    key: Arc<StorageKey>,
+}
 
 /// Middleware for creating FSM [`Context`]
 #[derive(Clone)]
-pub struct FSMContext<S> {
+pub struct FSMContext<S, I = DisabledEventIsolation> {
     storage: S,
+    isolation: I,
     strategy: Strategy,
     destiny: &'static str,
 }
@@ -28,11 +40,31 @@ impl<S> FSMContext<S> {
     pub fn new(storage: S) -> Self {
         Self {
             storage,
+            isolation: DisabledEventIsolation,
             strategy: Strategy::default(),
             destiny: DEFAULT_DESTINY,
         }
     }
 
+    /// Process one update per conversation at a time. Disabled by default.
+    ///
+    /// Share a `MemoryEventIsolation` in one process or use `storage.event_isolation()` for Redis.
+    #[inline]
+    #[must_use]
+    pub fn isolation<I>(self, isolation: I) -> FSMContext<S, I>
+    where
+        I: EventIsolation,
+    {
+        FSMContext {
+            storage: self.storage,
+            isolation,
+            strategy: self.strategy,
+            destiny: self.destiny,
+        }
+    }
+}
+
+impl<S, I> FSMContext<S, I> {
     #[inline]
     #[must_use]
     pub fn strategy(self, val: Strategy) -> Self {
@@ -58,15 +90,11 @@ where
 {
     #[inline]
     fn default() -> Self {
-        Self {
-            storage: S::default(),
-            strategy: Strategy::default(),
-            destiny: DEFAULT_DESTINY,
-        }
+        Self::new(S::default())
     }
 }
 
-impl<S> Debug for FSMContext<S> {
+impl<S, I> Debug for FSMContext<S, I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("FSMContext")
             .field("strategy", &self.strategy)
@@ -75,7 +103,7 @@ impl<S> Debug for FSMContext<S> {
     }
 }
 
-impl<S> FSMContext<S>
+impl<S, I> FSMContext<S, I>
 where
     S: Clone,
 {
@@ -145,10 +173,11 @@ where
     }
 }
 
-impl<Client, S> Middleware<Client> for FSMContext<S>
+impl<Client, S, I> Middleware<Client> for FSMContext<S, I>
 where
     Client: Send + Sync + 'static,
     S: Storage + Send + Sync + 'static,
+    I: EventIsolation + Send + Sync + 'static,
 {
     #[instrument(skip_all)]
     async fn call(
@@ -156,25 +185,71 @@ where
         mut request: Request<Client>,
         next: Next<Client>,
     ) -> MiddlewareResult<Client> {
-        if let Some(fsm_context) = self.resolve_event_context(request.bot.id, &request.context) {
-            let state = match fsm_context.get_state().await {
-                Ok(state) => state,
-                Err(err) => {
-                    return Err((
-                        EventErrorKind::Middleware(MiddlewareError::new(err.into())),
-                        request,
-                    ));
-                }
-            };
-            if let Some(state) = state {
-                request.context.insert("fsm_state", state);
-            }
+        request.context.insert("fsm_storage", self.storage.clone());
+        let Some(context) = self.resolve_event_context(request.bot.id, &request.context) else {
+            return next(request).await;
+        };
 
-            request.context.insert("fsm_context", fsm_context);
+        if !I::ENABLED {
+            return route(request, context, next).await;
         }
 
-        request.context.insert("fsm_storage", self.storage.clone());
+        let locks = request.extensions.get_or_insert_default::<ActiveLocks<I>>();
+        if locks.iter().filter_map(Weak::upgrade).any(|lock| {
+            self.isolation
+                .same_lock(context.key(), &lock.isolation, &lock.key)
+        }) {
+            return route(request, context, next).await;
+        }
 
-        next(request).await
+        let guard = match self.isolation.lock(context.key()).await {
+            Ok(guard) => guard,
+            Err(err) => return Err((middleware_error(err.into()), request)),
+        };
+        let active_lock = Arc::new(ActiveLock {
+            isolation: self.isolation.clone(),
+            key: context.shared_key(),
+        });
+        locks.push(Arc::downgrade(&active_lock));
+
+        let result = route(request, context, next).await;
+        drop(active_lock);
+
+        match (
+            result,
+            self.isolation.unlock(guard).await.map_err(Into::into),
+        ) {
+            (Ok(response), Err(err)) => Err((middleware_error(err), response.request)),
+            (Err(failure), Err(err)) => {
+                event!(Level::ERROR, error = %err, "Failed to release FSM lock after routing failed");
+                Err(failure)
+            }
+            (result, Ok(())) => result,
+        }
     }
+}
+
+async fn route<Client, S>(
+    mut request: Request<Client>,
+    context: Context<S>,
+    next: Next<Client>,
+) -> MiddlewareResult<Client>
+where
+    S: Storage + Send + Sync + 'static,
+{
+    match context.get_state().await {
+        Ok(Some(state)) => {
+            request.context.insert("fsm_state", state);
+        }
+        Ok(None) => {
+            request.context.remove::<Box<str>>("fsm_state");
+        }
+        Err(err) => return Err((middleware_error(err.into()), request)),
+    }
+    request.context.insert("fsm_context", context);
+    next(request).await
+}
+
+fn middleware_error(err: StorageError) -> EventErrorKind {
+    EventErrorKind::Middleware(MiddlewareError::from(err))
 }

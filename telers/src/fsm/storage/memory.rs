@@ -1,12 +1,87 @@
-use super::{Error, Storage, StorageKey};
+use super::{Error, EventIsolation, Storage, StorageKey};
 
 use crate::serialization::{DeserializeOwned, Serialize};
 use std::{
     collections::{hash_map::Entry, HashMap},
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex, PoisonError, Weak},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{event, instrument, Level, Span};
+
+type Locks = HashMap<Arc<StorageKey>, Weak<Mutex<LockEntry>>>;
+
+/// Serializes updates per conversation within one process.
+/// Share a single instance or its clones across routers.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryEventIsolation {
+    locks: Arc<StdMutex<Locks>>,
+}
+
+impl MemoryEventIsolation {
+    #[inline]
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+// Both the current holder and queued waiters own the mutex. Dropping the
+// last one removes its entry, including when a waiting future is cancelled.
+#[derive(Debug)]
+struct LockEntry {
+    key: Arc<StorageKey>,
+    isolation: MemoryEventIsolation,
+}
+
+impl Drop for LockEntry {
+    fn drop(&mut self) {
+        let mut locks = self
+            .isolation
+            .locks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // A new mutex for this key may have replaced ours before we got here.
+        if locks
+            .get(&self.key)
+            .is_some_and(|lock| lock.strong_count() == 0)
+        {
+            locks.remove(&self.key);
+        }
+    }
+}
+
+#[derive(Debug)]
+#[must_use = "dropping the guard releases the in-memory lock"]
+pub struct MemoryGuard {
+    _guard: OwnedMutexGuard<LockEntry>,
+}
+
+impl EventIsolation for MemoryEventIsolation {
+    type Error = Error;
+    type Guard = MemoryGuard;
+
+    fn same_lock(&self, key: &StorageKey, other: &Self, other_key: &StorageKey) -> bool {
+        Arc::ptr_eq(&self.locks, &other.locks) && key == other_key
+    }
+
+    async fn lock(&self, key: &StorageKey) -> Result<Self::Guard, Self::Error> {
+        let lock = {
+            let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+            locks.get(key).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let key = Arc::new(key.clone());
+                let lock = Arc::new(Mutex::new(LockEntry {
+                    key: key.clone(),
+                    isolation: self.clone(),
+                }));
+                locks.insert(key, Arc::downgrade(&lock));
+                lock
+            })
+        };
+        Ok(MemoryGuard {
+            _guard: lock.lock_owned().await,
+        })
+    }
+}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Record {
@@ -375,6 +450,33 @@ mod tests {
     use crate::serialization::{Deserialize, Serialize};
     #[cfg(not(feature = "deser"))]
     use serde_with::skip_serializing_none;
+
+    use tokio_test::{assert_pending, assert_ready, task::spawn};
+
+    #[tokio::test]
+    async fn locks_are_shared_by_clones_and_removed_after_the_last_waiter() {
+        let isolation = MemoryEventIsolation::new();
+        let other = isolation.clone();
+        let key = StorageKey::new(1, 2, 3, None, None);
+        assert!(isolation.same_lock(&key, &other, &key));
+        assert!(!isolation.same_lock(&key, &MemoryEventIsolation::new(), &key));
+        let holder = isolation.lock(&key).await.unwrap();
+        let mut waiter = spawn(other.lock(&key));
+        assert_pending!(waiter.poll());
+
+        let different = key.clone().destiny("another");
+        let mut independent = spawn(other.lock(&different));
+        let independent = assert_ready!(independent.poll()).unwrap();
+        drop(independent);
+        drop(holder);
+
+        // A new arrival must queue behind the woken waiter.
+        let mut late = spawn(isolation.lock(&key));
+        assert_pending!(late.poll());
+        drop(waiter);
+        drop(assert_ready!(late.poll()).unwrap());
+        assert!(isolation.locks.lock().unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn test_state() {
