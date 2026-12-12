@@ -1,12 +1,11 @@
 use super::{KeyBuilder, KeyBuilderImpl, Redis};
 use crate::fsm::{storage::Error, EventIsolation, StorageKey};
 
-use deadpool_redis::{Connection, Pool};
+use deadpool_redis::{Connection, Pool, PoolError};
 use getrandom::fill;
-use redis::cmd;
 use std::{io, time::Duration};
 use tokio::{runtime::Handle, time::sleep};
-use tracing::{event, Level};
+use tracing::{event, instrument, Level};
 
 const LOCK_TTL: Duration = Duration::from_secs(60);
 const RETRY_INTERVAL: Duration = Duration::from_millis(50);
@@ -48,9 +47,7 @@ impl Drop for RedisGuard {
         // Cancellation can skip unlock or interrupt it while Redis is responding.
         if let Some(lease) = self.lease.take() {
             self.handle.spawn(async move {
-                if let Err(err) = lease.release().await {
-                    event!(Level::WARN, error = %err, "Failed to release Redis event lock");
-                }
+                let _ = lease.release().await;
             });
         }
     }
@@ -63,40 +60,75 @@ struct Lease {
 }
 
 impl Lease {
-    async fn connection(&self) -> Result<Connection, Error> {
-        self.pool
-            .get()
-            .await
-            .map_err(|err| Error::new("Failed to get Redis connection for event isolation", err))
+    async fn get_connection(&self) -> Result<Connection, PoolError> {
+        self.pool.get().await
     }
 
+    #[instrument(skip_all, fields(key = self.key.as_ref()))]
     async fn acquire(&self) -> Result<bool, Error> {
-        let mut connection = self.connection().await?;
-        cmd("SET")
-            .arg(self.key.as_ref())
+        let key = self.key.as_ref();
+        let mut connection = self.get_connection().await.map_err(|err| {
+            event!(Level::ERROR, error = %err, "Failed to get redis connection");
+
+            Error::new(
+                format!("Failed to get redis connection. Storage key: {key}"),
+                err,
+            )
+        })?;
+
+        redis::cmd("SET")
+            .arg(key)
             .arg(self.token.as_slice())
             .arg("NX")
             .arg("PX")
             .arg(LOCK_TTL.as_millis())
             .query_async(&mut connection)
             .await
-            .map_err(|err| Error::new("Failed to acquire Redis event lock", err))
+            .map_err(|err| {
+                event!(Level::ERROR, error = %err, "Failed to acquire event lock");
+
+                Error::new(
+                    format!("Failed to acquire event lock. Storage key: {key}"),
+                    err,
+                )
+            })
     }
 
+    #[instrument(skip_all, fields(key = self.key.as_ref()))]
     async fn release(&self) -> Result<(), Error> {
-        let mut connection = self.connection().await?;
-        let released: bool = cmd("EVAL")
+        let key = self.key.as_ref();
+        let mut connection = self.get_connection().await.map_err(|err| {
+            event!(Level::ERROR, error = %err, "Failed to get redis connection");
+
+            Error::new(
+                format!("Failed to get redis connection. Storage key: {key}"),
+                err,
+            )
+        })?;
+
+        let released: bool = redis::cmd("EVAL")
             .arg(RELEASE)
             .arg(1)
-            .arg(self.key.as_ref())
+            .arg(key)
             .arg(self.token.as_slice())
             .query_async(&mut connection)
             .await
-            .map_err(|err| Error::new("Failed to release Redis event lock", err))?;
+            .map_err(|err| {
+                event!(Level::ERROR, error = %err, "Failed to release event lock");
+
+                Error::new(
+                    format!("Failed to release event lock. Storage key: {key}"),
+                    err,
+                )
+            })?;
+
         if !released {
+            let err = io::Error::other("Lease expired or ownership changed");
+            event!(Level::ERROR, error = %err, "Lost event lock");
+
             return Err(Error::new(
-                "Lost Redis event lock",
-                io::Error::other("Lease expired or ownership changed"),
+                format!("Lost event lock. Storage key: {key}"),
+                err,
             ));
         }
         Ok(())
@@ -110,12 +142,21 @@ impl<K: KeyBuilder + Clone> EventIsolation for RedisEventIsolation<K> {
         self.key_builder.lock_key(key) == other.key_builder.lock_key(other_key)
     }
 
-    async fn lock(&self, key: &StorageKey) -> Result<RedisGuard, Error> {
+    async fn lock(&self, key: &StorageKey) -> Result<Self::Guard, Error> {
+        let key = self.key_builder.lock_key(key);
         let mut token = [0; 16];
-        fill(&mut token).map_err(|err| Error::new("Failed to create Redis lock token", err))?;
+        fill(&mut token).map_err(|err| {
+            event!(Level::ERROR, error = %err, key = %key, "Failed to create lock token");
+
+            Error::new(
+                format!("Failed to create lock token. Storage key: {key}"),
+                err,
+            )
+        })?;
+
         let lease = Lease {
             pool: self.pool.clone(),
-            key: self.key_builder.lock_key(key),
+            key,
             token,
         };
         while !lease.acquire().await? {
@@ -128,7 +169,7 @@ impl<K: KeyBuilder + Clone> EventIsolation for RedisEventIsolation<K> {
         })
     }
 
-    async fn unlock(&self, mut guard: RedisGuard) -> Result<(), Error> {
+    async fn unlock(&self, mut guard: Self::Guard) -> Result<(), Error> {
         let Some(lease) = &guard.lease else {
             return Ok(());
         };
@@ -140,14 +181,29 @@ impl<K: KeyBuilder + Clone> EventIsolation for RedisEventIsolation<K> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EventIsolation, KeyBuilder, KeyBuilderImpl, Redis, StorageKey};
-    use redis::cmd;
+    use super::{EventIsolation, KeyBuilder, KeyBuilderImpl, Lease, Redis, StorageKey};
+
     use std::{env, process, time::Duration};
     use tokio::time::timeout;
 
     fn test_storage() -> Redis {
         let builder = KeyBuilderImpl::new("isolation-test", "/", false, false);
         Redis::new_with_key_builder(env::var("REDIS_URL").unwrap(), builder).unwrap()
+    }
+
+    #[tokio::test]
+    async fn connection_errors_include_the_lock_key() {
+        let storage = Redis::new("redis://127.0.0.1/").unwrap();
+        storage.pool.close();
+        let lease = Lease {
+            pool: storage.pool,
+            key: "fsm:1:lock".into(),
+            token: [0; 16],
+        };
+        let expected = "Storage error: Failed to get redis connection. Storage key: fsm:1:lock";
+
+        assert_eq!(lease.acquire().await.unwrap_err().to_string(), expected);
+        assert_eq!(lease.release().await.unwrap_err().to_string(), expected);
     }
 
     #[tokio::test]
@@ -161,11 +217,11 @@ mod tests {
         alias.bot_id = 99;
         assert!(isolation.same_lock(&key, &other, &alias));
         let guard = isolation.lock(&key).await.unwrap();
-        let mut conn = storage.get_connection().await.unwrap();
+        let mut connection = storage.get_connection().await.unwrap();
         let lock_key = storage.key_builder.lock_key(&key);
-        let ttl: i64 = cmd("PTTL")
+        let ttl: i64 = redis::cmd("PTTL")
             .arg(lock_key.as_ref())
-            .query_async(&mut conn)
+            .query_async(&mut connection)
             .await
             .unwrap();
         assert!(ttl > 0 && ttl <= 60_000);
@@ -204,7 +260,7 @@ mod tests {
         let first = isolation.lock(&key).await.unwrap();
 
         let mut connection = storage.get_connection().await.unwrap();
-        cmd("EXPIRE")
+        redis::cmd("EXPIRE")
             .arg(storage.key_builder.lock_key(&key).as_ref())
             .arg(0)
             .query_async::<()>(&mut connection)

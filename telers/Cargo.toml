@@ -67,7 +67,7 @@ deser = { version = "0.10", features = ["derive"], optional = true }
 deser-json = { version = "0.10", optional = true }
 form_urlencoded = { version = "1.2", default-features = false, optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-getrandom = { version = "0.3", features = ["std"], optional = true }
+getrandom = { version = "0.3", default-features = false, features = ["std"], optional = true }
 hmac = { version = "0.13", default-features = false, optional = true }
 native-tls = { version = "0.2", optional = true }
 paste = { version = "1.0", default-features = false }
