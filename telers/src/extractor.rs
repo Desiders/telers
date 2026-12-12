@@ -1,281 +1,87 @@
-//! This module contains functionality for extracting data to the handler arguments.
+//! Get data by declaring it in a handler's arguments.
 //!
-//! Use [`Extension<T>`](Extension) for application dependencies such as configuration and database pools.
-//! Built-in event types can be used as handler arguments directly.
-//! Implement [`Extractor`] when a value needs custom extraction or conversion.
-//! The trait is also implemented for `Option<T>` and `Result<T, E>` where `T: Extractor`,
-//! so you don't need extra implementations to use your types as optional or result arguments.
+//! Each argument tells the framework what to extract from the [`Request`].
+//! Start with the event type for your observer. Add other arguments as needed.
 //!
-//! # Using extensions
+//! | I need | Handler argument |
+//! | --- | --- |
+//! | The bot that received the update | [`Bot`] |
+//! | The original event | [`Update`](crate::types::Update) or `Arc<Update>` |
+//! | A message or a button click | [`Message`](crate::types::Message) or [`CallbackQuery`](crate::types::CallbackQuery) |
+//! | One kind of message | [`MessageText`](crate::types::MessageText), [`MessagePhoto`](crate::types::MessagePhoto), etc. |
+//! | A parsed command or button payload | Your [command enum](crate::command) or [callback type](crate::callback_data) after its filter |
+//! | Configuration, a database pool or middleware data | [`Extension<T>`](crate::extensions) by type, [`Context`] by key |
+//! | Conversation state and data | [`FSMContext<S>`](crate::fsm) |
+//! | The cause of a failure | [`EventErrorKind`] or [`EventError<E>`](EventError) in [`on_error`](crate::Router::on_error) |
 //!
-//! Register a value with [`DispatcherBuilder::extension`](crate::DispatcherBuilder::extension) and
-//! extract it by type with [`Extension`]. No custom extractor or derive is needed:
+//! # Required or optional?
+//!
+//! A required argument that fails extraction sends the update to
+//! [error handling](crate::router#error-handling). To skip non-text messages,
+//! use a [`MessageType`](crate::filters::MessageType) filter before asking
+//! for `MessageText`.
+//!
 //! ```rust
-//! use telers::prelude::*;
+//! use telers::{enums::MessageType, filters, prelude::*, types::MessageText};
 //!
-//! #[derive(Clone)]
-//! struct Config {
-//!     welcome_text: &'static str,
-//! }
-//!
-//! async fn welcome(
-//!     bot: Bot,
-//!     message: Message,
-//!     Extension(config): Extension<Config>,
-//! ) -> HandlerResult<()> {
-//!     bot.send(message.answer(config.welcome_text)).await?;
+//! async fn echo(bot: Bot, message: MessageText) -> HandlerResult<()> {
+//!     bot.send(message.reply(message.text.as_ref())).await?;
 //!     Ok(())
 //! }
+//!
+//! let router: Router = Router::new("text").on_message(|observer| {
+//!     observer.register(Handler::new(echo).filter(filters::MessageType::one(MessageType::Text)))
+//! });
 //! ```
 //!
-//! See [`extensions`](crate::extensions) for dispatcher setup. Middlewares can also add data with
-//! `request.extensions.insert(value)`. A missing value produces an extraction error;
-//! use `Option<Extension<T>>` when the dependency is optional.
+//! To handle more than one case in the same function, wrap the argument.
 //!
-//! # Implementing trait
-//!
-//! Ways to implement [`Extractor`] for your own types:
-//! * Implement it directly (much boilerplate code, but it's needed for complex types)
-//! * Use the [`FromContext`] macro (simple way to implement this for types in a [`Context`] by its key)
-//! * Use the [`FromEvent`] macro (simple way to implement this for types in an event, for example, [`crate::types::Update`])
-//!
-//! ## Implementing directly
-//!
-//! Simple example with extracting id from [`crate::types::Update`]:
+//! - `Option<T>` turns **any** extraction error into `None`.
+//! - `Result<T, E>` keeps the error for the handler, converted to `E`.
+//! - [`Either<T, U>`](Either) tries `T` first, then `U`. If both fail, the
+//!   second error reaches the router.
 //!
 //! ```rust
-//! use std::convert::Infallible;
-//! use telers::{Extractor, Request};
+//! use telers::{prelude::*, types::MessageText};
 //!
-//! struct UpdateId(i64);
-//!
-//! impl Extractor for UpdateId {
-//!     type Error = Infallible;
-//!
-//!     async fn extract(request: &Request) -> Result<Self, Self::Error> {
-//!         Ok(UpdateId(request.update.update_id()))
+//! async fn preview(text: Option<MessageText>) {
+//!     if let Some(message) = text {
+//!         println!("{}", message.text);
 //!     }
 //! }
+//! # let _: Router = Router::new("preview").on_message(|o| o.register(Handler::new(preview)));
 //! ```
 //!
-//! This example will extract the [`crate::types::Update`] id to the handler argument.
-//! After that, you can use this argument in the handler:
+//! # Custom arguments
 //!
-//! ```ignore
-//! async fn handler(update_id: UpdateId) {
-//!     println!("Update id: {}", id.0);
-//! }
-//! ```
-//!
-//! Another example with extracting id of the user who sent the message from [`crate::types::Update`]:
+//! Use [`FromContext`](crate::FromContext) for a [named value](crate::context).
+//! Use [`FromEvent`](crate::FromEvent) to convert an update with `From`
+//! or `TryFrom`.
 //!
 //! ```rust
-//! use telers::{errors::ConvertToTypeError, Extractor, Request};
-//!
-//! struct UpdateFromId(i64);
-//!
-//! impl Extractor for UpdateFromId {
-//!     type Error = ConvertToTypeError;
-//!
-//!     // you can use your own error type, this is just an example
-//!
-//!     async fn extract(request: &Request) -> Result<Self, Self::Error> {
-//!         match request.update.from() {
-//!             Some(from) => Ok(UpdateFromId(from.id)),
-//!             None => Err(ConvertToTypeError::new("Update", "UpdateFromId")),
-//!         }
-//!     }
-//! }
-//! ```
-//!
-//! In some cases we sure that some data is not none, so in one handler we can use `Option` and in another handler we can use the type directly.
-//! After we implemented [`Extractor`] for our type, we can use it in both cases,
-//! because the trait is implemented for `Option<T>` and `Result<T, E>` where `T: Extractor`:
-//!
-//! ```rust
-//! use telers::{errors::ConvertToTypeError, Extractor, Request};
-//!
-//! struct UpdateFromId(i64);
-//!
-//! impl Extractor for UpdateFromId {
-//!     type Error = ConvertToTypeError;
-//!
-//!     // you can use your own error type, this is just an example
-//!
-//!     async fn extract(request: &Request) -> Result<Self, Self::Error> {
-//!         match request.update.from() {
-//!             Some(from) => Ok(UpdateFromId(from.id)),
-//!             None => Err(ConvertToTypeError::new("Update", "UpdateFromId")),
-//!         }
-//!     }
-//! }
-//! ```
-//!
-//! After that, you can use this argument in the handlers:
-//!
-//! ```ignore
-//! // Here `from_id` can't be `None` (for example we use filter which checks that `from_id` is not `None`)
-//! async fn handler_first(from_id: UpdateFromId) {
-//!     println!("Update from id: {}", from_id.0);
-//! }
-//!
-//! // Here `from_id` can be `None`
-//! async fn handler_second(from_id: Option<UpdateFromId>) {
-//!     if let Some(from_id) = from_id {
-//!         println!("Update from id: {}", from_id.0);
-//!     }
-//! }
-//! ```
-//!
-//! ## Implementing with [`FromEvent`] macro
-//!
-//! Simple example with extracting id from [`crate::types::Update`]:
-//!
-//! ```rust
-//! use telers::{types::Update, FromEvent};
+//! use telers::{prelude::*, FromEvent};
 //!
 //! #[derive(FromEvent)]
 //! #[event(from = Update)]
 //! struct UpdateId(i64);
 //!
-//! // We need to implement `From<Update>` for `UpdateId` by ourselves (this is required by `FromEvent` macro)
 //! impl From<Update> for UpdateId {
 //!     fn from(update: Update) -> Self {
 //!         Self(update.update_id())
 //!     }
 //! }
+//!
+//! async fn log_update(UpdateId(id): UpdateId) -> EventReturn {
+//!     println!("Received update {id}");
+//!     EventReturn::Skip // Continue to the event-specific observer.
+//! }
+//!
+//! let router: Router = Router::new("log").on_update(|o| o.register(Handler::new(log_update)));
 //! ```
 //!
-//! Here we used `#[event(from = Update)]` attribute to specify the type from which the type will be converted.
-//!
-//! We also can use `#[event(try_from = "...")]`, but in this case we need to implement [`TryFrom`] for our type instead of [`From`]:
-//!
-//! ```rust
-//! use telers::{types::Update, FromEvent, errors::ConvertToTypeError};
-//!
-//! #[derive(FromEvent)]
-//! #[event(try_from = Update)] // you can specify [`ConvertToTypeError`] as error type, but it's not necessary, because it's default
-//! struct UpdateFromId(i64);
-//!
-//! impl TryFrom<Update> for UpdateFromId {
-//!     type Error = ConvertToTypeError;
-//!
-//!     fn try_from(update: Update) -> Result<Self, Self::Error> {
-//!         match update.from() {
-//!             Some(from) => Ok(Self(from.id)),
-//!             None => Err(ConvertToTypeError::new("Update", "UpdateFromId")),
-//!         }
-//!     }
-//! }
-//! ```
-//!
-//! By default, the error type is [`ConvertToTypeError`](telers::errors::ConvertToTypeError),
-//! but you can specify your own error type with `#[event(error = "...")]` attribute:
-//!
-//! ```rust
-//! use std::convert::Infallible;
-//! use telers::{types::Update, FromEvent};
-//!
-//! #[derive(FromEvent)]
-//! #[event(try_from = Update, error = Infallible)]
-//! struct UpdateId(i64);
-//!
-//! impl TryFrom<Update> for UpdateId {
-//!     // we use `TryFrom` here just for example, you need to use `From` if error is impossible
-//!     type Error = Infallible;
-//!
-//!     fn try_from(update: Update) -> Result<Self, Self::Error> {
-//!         Ok(Self(update.update_id()))
-//!     }
-//! }
-//! ```
-//!
-//! ## Implementing with [`FromContext`] macro
-//!
-//! Simple example with extracting struct by key from [`Context`]:
-//!
-//! ```rust
-//! use telers_macros::FromContext;
-//!
-//! #[derive(Clone, FromContext)]
-//! #[context(key = "my_struct")]
-//! struct MyStruct {
-//!     field: i32,
-//! }
-//! ```
-//!
-//! Now we can use `MyStruct` as handler argument if we put it in the context with key `my_struct`.
-//! There is a serious problem here: we don't know where struct by key `my_struct` is set to the context
-//! and if context doesn't contain type by key `my_struct` we need to know where the source of the problem is.
-//! We can use `#[content(description = "...")]` to describe where the structure is installed, or cases where it is not installed, for example:
-//!
-//! ```rust
-//! use telers_macros::FromContext;
-//!
-//! #[derive(Clone, FromContext)]
-//! #[context(
-//!     key = "my_struct",
-//!     description = "This struct is set in the `MyMiddleware` middleware. If it is not set, \
-//!                    then the `MyMiddleware` middleware is not used."
-//! )]
-//! struct MyStruct {
-//!     field: i32,
-//! }
-//! ```
-//!
-//! In some cases, you may want to use a one type in context, but extract it as another type.
-//! For this case, you can use `#[context(into = "...")]` attribute:
-//!
-//! ```rust
-//! use telers_macros::FromContext;
-//!
-//! #[derive(Clone, FromContext)]
-//! #[context(key = "my_struct", into = MyStructWrapper)]
-//! struct MyStruct {
-//!     field: i32,
-//! }
-//!
-//! struct MyStructWrapper(MyStruct);
-//!
-//! impl From<MyStruct> for MyStructWrapper {
-//!     fn from(my_struct: MyStruct) -> Self {
-//!         Self(my_struct)
-//!     }
-//! }
-//! ```
-//!
-//! This code will extract `MyStruct` from context and convert it to `MyStructWrapper`,
-//! but we need to implement `From<MyStruct>` for `MyStructWrapper` by ourselves (this is required by [`FromContext`] macro).
-//! In this case, the trait is implements for `MyStructWrapper`, not for `MyStruct`,
-//! so we can't use `MyStruct` as handler argument without implementing `Extractor` for it.
-//!
-//! We also can use `#[context(from = "...")]` attribute to specify the type from which the type will be converted:
-//!
-//! ```rust
-//! use telers_macros::FromContext;
-//!
-//! #[derive(Clone)]
-//! struct MyStruct {
-//!     field: i32,
-//! }
-//!
-//! #[derive(FromContext)]
-//! #[context(key = "my_struct", from = MyStruct)]
-//! struct MyStructWrapper(MyStruct);
-//!
-//! impl From<MyStruct> for MyStructWrapper {
-//!     fn from(my_struct: MyStruct) -> Self {
-//!         Self(my_struct)
-//!     }
-//! }
-//! ```
-//!
-//! This code similar to the previous one, but more useful in cases when `from` type is a foreign type.
-//!
-//! [`FromEvent`]: telers::FromEvent
-//! [`FromContext`]: telers::FromContext
-//! [`Extensions`]: telers::extensions::Extensions
-//! [`examples`]: https://github.com/Desiders/telers/tree/dev-1.x/examples
+//! Implement [`Extractor`] directly when a value needs several inputs or
+//! asynchronous work. The [extractor example](https://github.com/Desiders/telers/tree/dev-1.x/examples/extractor)
+//! combines values from different sources.
 
 use crate::{
     client::{Bot, Reqwest},
@@ -293,7 +99,24 @@ use std::{
     future::Future,
 };
 
-/// Trait for extracting data from [`crate::types::Update`] and [`Context`] to handlers arguments
+/// Build one handler argument from the current [`Request`].
+///
+/// For built-in arguments and optional values, see the [extractor guide](crate::extractor).
+///
+/// ```rust
+/// use std::convert::Infallible;
+/// use telers::{Extractor, Request};
+///
+/// struct UpdateId(i64);
+///
+/// impl Extractor for UpdateId {
+///     type Error = Infallible;
+///
+///     async fn extract(request: &Request) -> Result<Self, Self::Error> {
+///         Ok(UpdateId(request.update.update_id()))
+///     }
+/// }
+/// ```
 pub trait Extractor<Client = Reqwest>: Sized {
     type Error: Into<ExtractionError>;
 

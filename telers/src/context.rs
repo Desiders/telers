@@ -1,37 +1,52 @@
-//! [`Context`] is a type that is used to transmit data between processing-units when propagating an event.
-//! The context is created at the start of the event propagation by the [`Dispatcher`] and passed to every processing-unit.
-//! Processing-units can add their own data to context and use data from context that was added by others.
+//! Pass named values through a single update.
 //!
-//! For application dependencies such as configuration and database pools, use
-//! [`Extension`](crate::Extension) and [`Extensions`](crate::Extensions).
-//! Use [`Context`] when values need string keys.
+//! Use [`Context`] when the **key** matters, for example to distinguish two
+//! values of the same type. Use [`Extension<T>`](crate::extensions) for a
+//! dependency identified by its type, or [FSM storage](crate::fsm) for
+//! conversation data that must outlive the update.
 //!
-//! Modify context in outer middlewares if you need to pass some data to next outer/inner middlewares or to filters.
-//! Usually data for handlers is passed by inner middlewares, but you can use outer middlewares for this too.
-//! Check [`outer middleware module`] documentation for more information (**recommended**).
+//! # Read a value by name
 //!
-//! Modify context in inner middlewares if you need to pass some data to next inner middlewares or to handler.
-//! Check [`inner middleware module`] documentation for more information (**recommended**).
+//! [`UserContext`](crate::middlewares::outer::UserContext) supplies the
+//! `event_user` and `event_chat` keys when available. [`Context::get`]
+//! returns `None` if the key is absent or the type differs.
 //!
-//! Usually you don't need to change the context in filters, and it's better to use middleware for that, but you can do it.
-//! Check [`filter module`] documentation for more information.
+//! ```rust
+//! use telers::{types::User, Context};
 //!
-//! In a [`Handler`] the context can be passed as a parameter of the handler function.
-//! You can use context in handlers to get data that was added by middlewares and filters.
-//! For convenience, you can implement [`Extractor`] for your own types and use them as handler arguments,
-//! so you don't need to pass context as parameter of handler and extract data from context manually.
-//! Check [`extractors module`] documentation for more information (**recommended**).
+//! async fn log_sender(context: Context) {
+//!     if let Some(user) = context.get::<User>("event_user") {
+//!         println!("Sender {}", user.id);
+//!     }
+//! }
+//! # use telers::prelude::*;
+//! # let _: Router = Router::new("log").on_message(|o| o.register(Handler::new(log_sender)));
+//! ```
 //!
-//! [`Dispatcher`]: telers::Dispatcher
-//! [`OuterMiddleware`]: telers::middlewares::OuterMiddleware
-//! [`InnerMiddleware`]: telers::middlewares::InnerMiddleware
-//! [`Filter::check`]: telers::filters::Filter#method.check
-//! [`Handler`]: telers::event::telegram::Handler
-//! [`Extractor`]: telers::Extractor
-//! [`outer middleware module`]: telers::middlewares::outer
-//! [`inner middleware module`]: telers::middlewares::inner
-//! [`filter module`]: telers::filters
-//! [`extractors module`]: telers::extractor
+//! # Pass a named argument
+//!
+//! Set a value for every update with [`DispatcherBuilder::context`](crate::DispatcherBuilder::context)
+//! or insert it in [middleware](crate::middlewares). Derive [`FromContext`](crate::FromContext)
+//! to request the value directly in a handler.
+//!
+//! ```rust
+//! use telers::{middlewares::OuterNext, prelude::*, FromContext, Request};
+//!
+//! #[derive(Clone, FromContext)]
+//! #[context(key = "request_id")]
+//! struct RequestId(i64);
+//!
+//! async fn log_request(RequestId(id): RequestId) {
+//!     println!("Handling request {id}");
+//! }
+//!
+//! let router: Router = Router::new("main")
+//!     .on_update_middleware(|mut req: Request, next: OuterNext| async move {
+//!         req.context.insert("request_id", RequestId(req.update.update_id()));
+//!         next(req).await
+//!     })
+//!     .on_message(|o| o.register(Handler::new(log_request)));
+//! ```
 
 use crate::any::AnyClone;
 
