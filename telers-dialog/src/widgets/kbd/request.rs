@@ -23,7 +23,7 @@ use telers::{
 };
 
 use super::{
-    macros::{impl_reply_button_appearance_setters, impl_reply_keyboard_options_setters},
+    macros::{impl_button_appearance_setters, impl_reply_keyboard_options_setters},
     when::is_allowed,
     ButtonAction, ButtonAppearance, ClickContext, Keyboard, WhenCondition,
 };
@@ -118,7 +118,7 @@ where
 {
     impl_reply_keyboard_options_setters!();
 
-    impl_reply_button_appearance_setters!();
+    impl_button_appearance_setters!();
 }
 
 #[async_trait]
@@ -195,7 +195,7 @@ where
 {
     impl_reply_keyboard_options_setters!();
 
-    impl_reply_button_appearance_setters!();
+    impl_button_appearance_setters!();
 }
 
 #[async_trait]
@@ -277,7 +277,7 @@ where
 {
     impl_reply_keyboard_options_setters!();
 
-    impl_reply_button_appearance_setters!();
+    impl_button_appearance_setters!();
 }
 
 #[async_trait]

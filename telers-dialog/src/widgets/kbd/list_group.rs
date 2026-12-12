@@ -75,6 +75,7 @@ impl<Kbd, ItemsGetter, ItemsIter, Item, IdGetter, Id>
     }
 
     /// Read a nested widget's raw persisted value for an item.
+    #[inline]
     #[must_use]
     pub fn item_widget_value<'a>(
         &self,

@@ -7,8 +7,8 @@ use telers::types::{
 use tracing::debug;
 
 use super::{
-    format_callback_data, parse_callback_data, when::is_allowed, ButtonAction, ButtonAppearance,
-    ClickContext, WhenCondition,
+    format_callback_data, macros::impl_button_appearance_setters, parse_callback_data,
+    when::is_allowed, ButtonAction, ButtonAppearance, ClickContext, WhenCondition,
 };
 use crate::{
     entities::{Context, Data, DataMap, RenderContext, StartMode},
@@ -97,6 +97,8 @@ pub struct Button {
 }
 
 impl Button {
+    impl_button_appearance_setters!();
+
     #[inline]
     fn callback(id: Cow<'static, str>, text: Arc<dyn Text>, kind: ButtonKind) -> Self {
         debug_assert!(kind.is_callback(), "non-callback kind used with widget id");
@@ -303,33 +305,6 @@ impl Button {
         Self::passive(Arc::new(text), ButtonKind::CopyText(Arc::new(copy_text)))
     }
 
-    /// Apply the given style to this button.
-    #[must_use]
-    pub fn style(mut self, style: ButtonStyle) -> Self {
-        self.appearance = self.appearance.with_style(style);
-        self
-    }
-
-    #[must_use]
-    pub fn style_dynamic<F>(mut self, renderer: F) -> Self
-    where
-        F: AsyncFn(RenderContext) -> Option<ButtonStyle>
-            + AsyncFn1<RenderContext, Output = Option<ButtonStyle>>
-            + Send
-            + Sync
-            + 'static,
-        <F as AsyncFn1<RenderContext>>::OutputFuture: Send + 'static,
-    {
-        self.appearance = self.appearance.with_style_dynamic(renderer);
-        self
-    }
-
-    #[must_use]
-    pub fn appearance(mut self, appearance: ButtonAppearance) -> Self {
-        self.appearance = appearance;
-        self
-    }
-
     #[must_use]
     pub fn when(mut self, condition: WhenCondition) -> Self {
         self.when = Some(condition);
@@ -359,19 +334,6 @@ impl Button {
     #[must_use]
     pub fn primary(self) -> Self {
         self.style(ButtonStyle::Primary)
-    }
-
-    /// Set the custom emoji shown before the button text.
-    #[must_use]
-    pub fn icon_custom_emoji_id(mut self, emoji_id: impl Into<Cow<'static, str>>) -> Self {
-        self.appearance = self.appearance.with_emoji(emoji_id.into());
-        self
-    }
-
-    #[must_use]
-    pub fn icon_custom_emoji_id_dynamic(mut self, emoji_id: impl Text) -> Self {
-        self.appearance = self.appearance.with_emoji(emoji_id);
-        self
     }
 
     pub(crate) fn render<'a>(

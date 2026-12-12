@@ -13,10 +13,10 @@ use crate::common::{main_menu_button, optional_line, FRUITS};
 pub const STATE: &str = "multiwidget_main";
 
 async fn record_change(change: StateChange) -> ButtonAction {
-    ButtonAction::set_dialog_value(
-        "last_widget_change",
-        format!("{}: {:?}", change.widget_id, change.new_value),
-    )
+    ButtonAction::extend_dialog_data([
+        ("last_widget", change.widget_id.into_string().into()),
+        ("last_value", change.new_value),
+    ])
 }
 
 pub fn dialog() -> impl Dialog {
@@ -27,7 +27,7 @@ pub fn dialog() -> impl Dialog {
                 "Combined widgets\n\nA checkbox, a radio, a multiselect, and a counter all live \
                  in one window. Each keeps its own value in `widget_data`.",
             ),
-            optional_line("last_widget_change", "Last change: {last_widget_change}"),
+            optional_line("last_widget", "Last change: {last_widget} = {last_value}"),
             keyboard(
                 Checkbox::builder("mw_checkbox")
                     .checked_text("✓ Subscribe to updates")

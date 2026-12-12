@@ -1,5 +1,6 @@
 //! Selection widgets: `Select`, `Radio`, `Multiselect`, and `Toggle`.
 
+use telers::serialization::as_array;
 use telers_dialog::{
     widgets::{
         keyboard, text, Button, ButtonAction, ButtonAppearance, ButtonStyle, Group, InlineKeyboard,
@@ -13,20 +14,10 @@ use crate::common::{main_menu_button, optional_line, FRUITS};
 pub const STATE: &str = "selects_menu";
 
 async fn selection_changed(change: StateChange) -> ButtonAction {
-    let selected = change
-        .new_value
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            format!(
-                "{} items",
-                change
-                    .click
-                    .context
-                    .widget_value_as::<Vec<String>>(&change.widget_id)
-                    .map_or(0, |items| items.len())
-            )
-        });
+    let selected = match as_array(&change.new_value) {
+        Some(items) => format!("{} items", items.len()).into(),
+        None => change.new_value,
+    };
     ButtonAction::set_dialog_value("selection_change", selected)
 }
 

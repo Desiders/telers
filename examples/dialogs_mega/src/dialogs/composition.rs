@@ -1,18 +1,40 @@
+//! Conditional text, dynamic button styles and filtered inputs.
+
 use telers_dialog::{
     entities::{DataMap, RenderContext},
     widgets::{
         input, keyboard, text, Button, ButtonAction, ButtonAppearance, ButtonStyle, CombinedInput,
-        FirstText, FnText, InlineKeyboard, Input, InputFilter, InputFilterContext, MultiText,
-        Select, Text, TextInput, WhenCondition,
+        FirstText, FnText, FormatText, InlineKeyboard, Input, InputFilter, MessageInputContext,
+        MultiText, Select, Text, TextInput, WhenCondition,
     },
     window, Dialog,
 };
 
-use crate::common::main_menu_button;
+use crate::common::{main_menu_button, optional_line};
 
 pub const STATE: &str = "widget_composition";
 
 struct Nickname(String);
+
+fn parse_nickname(text: &str) -> Result<Nickname, &'static str> {
+    let name = text.trim();
+    if name.is_empty() {
+        return Err("Send a nonempty nickname.");
+    }
+    Ok(Nickname(name.to_owned()))
+}
+
+async fn is_number(ctx: MessageInputContext) -> bool {
+    ctx.message
+        .text()
+        .is_some_and(|text| !text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+async fn is_plain_text(ctx: MessageInputContext) -> bool {
+    ctx.message
+        .text()
+        .is_some_and(|text| !text.starts_with('/'))
+}
 
 pub fn dialog() -> impl Dialog {
     telers_dialog::dialog([window(
@@ -22,35 +44,19 @@ pub fn dialog() -> impl Dialog {
             text(
                 MultiText::builder()
                     .text("Send a whole number for your age, or a word for your nickname.")
-                    .text(
-                        FnText::new(|data: &DataMap| {
-                            format!(
-                                "Age: {}",
-                                data.get("age")
-                                    .and_then(|value| value.as_u64())
-                                    .unwrap_or(0)
-                            )
-                        })
-                        .when(WhenCondition::data_field("age")),
-                    )
+                    .text(FormatText::new("Age: {age}").when(WhenCondition::data_field("age")))
                     .text(
                         FirstText::builder()
                             .text(
-                                FnText::new(|data: &DataMap| {
-                                    format!(
-                                        "Nickname: {}",
-                                        data.get("nickname")
-                                            .and_then(|value| value.as_str())
-                                            .unwrap_or("")
-                                    )
-                                })
-                                .when(WhenCondition::data_field("nickname")),
+                                FormatText::new("Nickname: {nickname}")
+                                    .when(WhenCondition::data_field("nickname")),
                             )
                             .text("No nickname entered yet.")
                             .build(),
                     )
                     .build(),
             ),
+            optional_line("color", "Selected color: {color}"),
             keyboard(
                 InlineKeyboard::builder()
                     .row([
@@ -83,8 +89,8 @@ pub fn dialog() -> impl Dialog {
             ),
             keyboard(
                 Select::builder("color")
-                    .items_getter(|_: &DataMap| ["Blue", "Green", "Red"])
-                    .item_renderer(|item: &&str, _: &DataMap| (*item).to_owned())
+                    .items_getter(|_data| ["Blue", "Green", "Red"])
+                    .item_renderer(|item, _data| item.to_owned())
                     .id_getter(|item| item)
                     .action(|color: String| async move {
                         ButtonAction::set_dialog_value("color", color)
@@ -114,30 +120,16 @@ pub fn dialog() -> impl Dialog {
                                 ButtonAction::set_dialog_value("age", age)
                             })
                             .build()
-                            .filter(InputFilter::new(|ctx: InputFilterContext| async move {
-                                ctx.message.text().is_some_and(|text| {
-                                    !text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit())
-                                })
-                            })),
+                            .filter(InputFilter::new(is_number)),
                     )
                     .input(
-                        TextInput::builder_with_parser("nickname", |text: &str| {
-                            if text.trim().is_empty() {
-                                Err("Send a nonempty nickname.")
-                            } else {
-                                Ok(Nickname(text.trim().to_owned()))
-                            }
-                        })
-                        .on_success(|_ctx, name: Nickname| async move {
-                            ButtonAction::set_dialog_value("nickname", name.0)
-                        })
-                        .build(),
+                        TextInput::builder_with_parser("nickname", parse_nickname)
+                            .on_success(|_ctx, name: Nickname| async move {
+                                ButtonAction::set_dialog_value("nickname", name.0)
+                            })
+                            .build(),
                     )
-                    .filter(InputFilter::new(|ctx: InputFilterContext| async move {
-                        ctx.message
-                            .text()
-                            .is_some_and(|text| !text.starts_with('/'))
-                    }))
+                    .filter(InputFilter::new(is_plain_text))
                     .build(),
             ),
         ],

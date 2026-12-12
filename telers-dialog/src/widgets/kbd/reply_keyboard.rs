@@ -1,6 +1,5 @@
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
-use async_fn_traits::AsyncFn1;
 use async_trait::async_trait;
 use bon::bon;
 use telers::{
@@ -13,8 +12,10 @@ use telers::{
 };
 
 use super::{
-    macros::impl_reply_keyboard_options_setters, request::ReplyKeyboardOptions, when::is_allowed,
-    ButtonAction, ButtonAppearance, ButtonStyle, ClickContext, Keyboard, WhenCondition,
+    macros::{impl_button_appearance_setters, impl_reply_keyboard_options_setters},
+    request::ReplyKeyboardOptions,
+    when::is_allowed,
+    ButtonAction, ButtonAppearance, ClickContext, Keyboard, WhenCondition,
 };
 use crate::{
     entities::{Context, DataMap, RenderContext},
@@ -43,6 +44,8 @@ pub struct ReplyButton {
 }
 
 impl ReplyButton {
+    impl_button_appearance_setters!();
+
     fn with_kind(text: impl Text, kind: ReplyButtonKind) -> Self {
         Self {
             text: Arc::new(text),
@@ -95,44 +98,6 @@ impl ReplyButton {
     #[must_use]
     pub fn web_app_dynamic(text: impl Text, url: impl Text) -> Self {
         Self::with_kind(text, ReplyButtonKind::WebApp(Arc::new(url)))
-    }
-
-    #[must_use]
-    pub fn style(mut self, style: ButtonStyle) -> Self {
-        self.appearance = self.appearance.with_style(style);
-        self
-    }
-
-    #[must_use]
-    pub fn style_dynamic<F>(mut self, renderer: F) -> Self
-    where
-        F: AsyncFn(RenderContext) -> Option<ButtonStyle>
-            + AsyncFn1<RenderContext, Output = Option<ButtonStyle>>
-            + Send
-            + Sync
-            + 'static,
-        <F as AsyncFn1<RenderContext>>::OutputFuture: Send + 'static,
-    {
-        self.appearance = self.appearance.with_style_dynamic(renderer);
-        self
-    }
-
-    #[must_use]
-    pub fn appearance(mut self, appearance: ButtonAppearance) -> Self {
-        self.appearance = appearance;
-        self
-    }
-
-    #[must_use]
-    pub fn icon_custom_emoji_id(mut self, value: impl Into<Cow<'static, str>>) -> Self {
-        self.appearance = self.appearance.with_emoji(value.into());
-        self
-    }
-
-    #[must_use]
-    pub fn icon_custom_emoji_id_dynamic(mut self, value: impl Text) -> Self {
-        self.appearance = self.appearance.with_emoji(value);
-        self
     }
 
     #[must_use]

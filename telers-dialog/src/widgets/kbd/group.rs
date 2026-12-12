@@ -104,15 +104,10 @@ impl KeyboardGroup {
     #[builder]
     #[must_use]
     pub fn new(
-        #[builder(field)] keyboards: Vec<Box<dyn Keyboard>>,
+        #[builder(field = MultiKeyboard::new())] keyboards: MultiKeyboard,
         items_per_row: Option<usize>,
         when: Option<WhenCondition>,
     ) -> Self {
-        let keyboards = keyboards
-            .into_iter()
-            .fold(MultiKeyboard::new(), |group, keyboard| {
-                group.kbd_boxed(keyboard)
-            });
         Self {
             keyboards,
             items_per_row,
@@ -127,7 +122,7 @@ where
 {
     /// Append a keyboard, preserving its rows unless `items_per_row` is set.
     pub fn keyboard(mut self, keyboard: impl Keyboard) -> Self {
-        self.keyboards.push(Box::new(keyboard));
+        self.keyboards = self.keyboards.kbd_boxed(Box::new(keyboard));
         self
     }
 }

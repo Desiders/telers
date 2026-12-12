@@ -1,6 +1,6 @@
 use super::{
-    CombinedInput, Input, InputFilter, InputFilterContext, MessageInput, MessageInputContext,
-    TextInput, TextInputContext,
+    CombinedInput, Input, InputFilter, MessageInput, MessageInputContext, TextInput,
+    TextInputContext,
 };
 use crate::{entities::Context, widgets::ButtonAction};
 use telers::{
@@ -194,7 +194,7 @@ async fn input_filter_rejects_before_handler_and_allows_matching_messages() {
         assert_eq!(message.text.as_ref(), "accepted");
         ButtonAction::noop()
     })
-    .filter(InputFilter::new(|ctx: InputFilterContext| async move {
+    .filter(InputFilter::new(|ctx: MessageInputContext| async move {
         ctx.message.text() == Some("accepted")
     }));
     let ctx = Context::new("", "state", json!(null));
@@ -217,7 +217,7 @@ async fn input_filter_can_read_persisted_data_before_parsing() {
             panic!("filtered parser called")
         })
         .build()
-        .filter(InputFilter::new(|ctx: InputFilterContext| async move {
+        .filter(InputFilter::new(|ctx: MessageInputContext| async move {
             ctx.context
                 .dialog_value_as::<bool>("enabled")
                 .unwrap_or(false)
@@ -235,7 +235,7 @@ async fn combined_input_falls_through_filtered_children_and_stops_after_first_ma
     let input = CombinedInput::builder()
         .input(
             MessageInput::new(store_message_name)
-                .filter(InputFilter::new(|_: InputFilterContext| async { false })),
+                .filter(InputFilter::new(|_: MessageInputContext| async { false })),
         )
         .input(TextInput::builder("age").on_success(store_age).build())
         .input(MessageInput::new(
@@ -263,7 +263,7 @@ async fn combined_input_can_filter_the_entire_group() {
         .input(MessageInput::new(
             |_: MessageInputContext, _: MessageText| async move { panic!("group handler called") },
         ))
-        .filter(InputFilter::new(|_: InputFilterContext| async { false }))
+        .filter(InputFilter::new(|_: MessageInputContext| async { false }))
         .build();
 
     assert!(input

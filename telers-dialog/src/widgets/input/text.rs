@@ -8,6 +8,7 @@ use telers::types::Message;
 use super::Input;
 use crate::{entities::Context, future::BoxFuture, widgets::ButtonAction};
 
+type TextParser<T, E> = dyn Fn(&str) -> Result<T, E> + Send + Sync;
 type TextInputErrorHandler<ParserErr> =
     dyn Fn(TextInputContext, ParserErr) -> BoxFuture<'static, ButtonAction> + Send + Sync;
 
@@ -16,6 +17,7 @@ type TextInputErrorHandler<ParserErr> =
 pub struct TextInputContext {
     /// Stored dialog context for the active intent.
     pub context: Arc<Context>,
+    /// Original message before parsing.
     pub message: Arc<Message>,
 }
 
@@ -30,10 +32,8 @@ pub struct TextInputContext {
 /// [`FromStr`]: std::str::FromStr
 pub struct TextInput<WidgetId, ParserOk, ParserErr, OnSuccess> {
     id: WidgetId,
-    #[allow(clippy::type_complexity)]
-    parser: Box<dyn Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync>,
+    parser: Box<TextParser<ParserOk, ParserErr>>,
     on_success: OnSuccess,
-    #[allow(clippy::type_complexity)]
     on_error: Option<Arc<TextInputErrorHandler<ParserErr>>>,
     marker: PhantomData<fn() -> (ParserOk, ParserErr)>,
 }
@@ -44,7 +44,6 @@ where
     WidgetId: Display,
 {
     /// Build a text-input widget bound to a widget id.
-    #[allow(clippy::type_complexity)]
     #[builder]
     #[must_use]
     pub fn new(
@@ -54,7 +53,7 @@ where
             default = Box::new(str::parse),
             with = |parser: impl Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync + 'static| Box::new(parser)
         )]
-        parser: Box<dyn Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync>,
+        parser: Box<TextParser<ParserOk, ParserErr>>,
         on_success: OnSuccess,
     ) -> Self
     where
@@ -74,8 +73,12 @@ where
     }
 
     /// Build with a custom parser for values which need not implement [`FromStr`].
-    #[allow(clippy::type_complexity)]
-    #[builder(start_fn = builder_with_parser, builder_type = TextInputWithParserBuilder, state_mod = text_input_with_parser_builder, finish_fn = build)]
+    #[builder(
+        start_fn = builder_with_parser,
+        builder_type = TextInputWithParserBuilder,
+        state_mod = text_input_with_parser_builder,
+        finish_fn = build
+    )]
     #[must_use]
     pub fn new_with_parser<Parser>(
         #[builder(start_fn)] id: WidgetId,
@@ -100,6 +103,7 @@ where
         }
     }
 
+    /// Parse the last accepted text stored for this widget.
     #[must_use]
     pub fn value(&self, ctx: &Context) -> Option<ParserOk> {
         let unparsed_value = ctx.widget_value_as::<String>(&self.id.to_string())?;
@@ -147,7 +151,6 @@ where
     /// Register an async handler invoked when the parser returns `Err`.
     pub fn on_error<F>(mut self, on_error: F) -> Self
     where
-        ParserErr: Send + 'static,
         F: AsyncFn(TextInputContext, ParserErr) -> ButtonAction
             + AsyncFn2<TextInputContext, ParserErr, Output = ButtonAction>
             + Send

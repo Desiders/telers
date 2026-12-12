@@ -27,20 +27,17 @@ pub fn dialog() -> impl Dialog {
     telers_dialog::dialog([window(
         MAIN_MENU_STATE,
         [
-            text(
-                "telers-dialog demo\n\nThis bot combines the individual dialog examples. Pick a \
-                 feature below; every screen has a \"☰ Main menu\" button to come back here.",
-            ),
+            text("telers-dialog demo\n\nPick a feature below. Send /start to return to this menu."),
             keyboard(
                 InlineKeyboard::builder()
                     .row([link("m_text", "📝 Text widgets", text_widgets::STATE)])
                     .row([link("m_template", "🧩 Template text", template::STATE)])
                     .row([link("m_scrolls", "📜 Scrolling widgets", scrolls::STATE)])
                     .row([link("m_layouts", "📐 Keyboard layouts", layouts::STATE)])
-                    .row([link("m_lifecycle", "Lifecycle hooks", lifecycle::STATE)])
+                    .row([link("m_lifecycle", "🔄 Lifecycle hooks", lifecycle::STATE)])
                     .row([link(
                         "m_background",
-                        "Background updates",
+                        "⏳ Background updates",
                         background::STATE,
                     )])
                     .row([link("m_selects", "☑️ Selection widgets", selects::STATE)])
@@ -48,10 +45,10 @@ pub fn dialog() -> impl Dialog {
                     .row([link("m_counter", "💯 Counter & progress", counter::STATE)])
                     .row([link(
                         "m_composition",
-                        "Conditional widgets",
+                        "🔀 Conditional widgets",
                         composition::STATE,
                     )])
-                    .row([link("m_data", "Data getters", data_getters::STATE)])
+                    .row([link("m_data", "📥 Data getters", data_getters::STATE)])
                     .row([link("m_calendar", "📅 Calendar & time", calendar::STATE)])
                     .row([link("m_switch", "🔢 Multi-step input", switch::STATE)])
                     .row([link("m_reply", "⌨️ Reply keyboard", reply_kbd::STATE)])
@@ -63,7 +60,7 @@ pub fn dialog() -> impl Dialog {
                         button_actions::STATE,
                     )])
                     .row([link("m_link", "🔗 Link preview", link_preview::STATE)])
-                    .row([link("m_lists", "Repeated keyboards", list_groups::STATE)])
+                    .row([link("m_lists", "📋 Repeated keyboards", list_groups::STATE)])
                     .row([link("m_media", "🖼 Media widgets", media::STATE)])
                     .build(),
             ),

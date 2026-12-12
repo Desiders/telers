@@ -1,11 +1,8 @@
-use std::sync::Arc;
-
-use async_fn_traits::AsyncFn1;
-use bon::bon;
+use async_trait::async_trait;
 use telers::types::Message;
 
-use crate::{entities::Context, future::BoxFuture, widgets::ButtonAction};
-use async_trait::async_trait;
+use super::{FilteredInput, InputFilter};
+use crate::{entities::Context, widgets::ButtonAction};
 
 /// Widget that consumes an incoming user [`Message`] for the active dialog.
 ///
@@ -35,103 +32,6 @@ pub trait Input: Send + Sync + 'static {
         message: Message,
     ) -> Option<ButtonAction> {
         self.handle_message(ctx, message).await
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct InputFilterContext {
-    pub context: Arc<Context>,
-    pub message: Arc<Message>,
-}
-
-type InputPredicate = dyn Fn(InputFilterContext) -> BoxFuture<'static, bool> + Send + Sync;
-
-/// An async predicate checked before an input consumes a message.
-#[derive(Clone)]
-pub struct InputFilter(Arc<InputPredicate>);
-
-impl InputFilter {
-    #[must_use]
-    pub fn new<F>(predicate: F) -> Self
-    where
-        F: AsyncFn(InputFilterContext) -> bool
-            + AsyncFn1<InputFilterContext, Output = bool>
-            + Send
-            + Sync
-            + 'static,
-        <F as AsyncFn1<InputFilterContext>>::OutputFuture: Send + 'static,
-    {
-        let predicate = Arc::new(predicate);
-        Self(Arc::new(move |ctx| {
-            let predicate = predicate.clone();
-            Box::pin(async move { predicate(ctx).await })
-        }))
-    }
-
-    async fn check(&self, ctx: &Context, message: &Message) -> bool {
-        (self.0)(InputFilterContext {
-            context: Arc::new(ctx.clone()),
-            message: Arc::new(message.clone()),
-        })
-        .await
-    }
-}
-
-pub struct FilteredInput<I> {
-    input: I,
-    filter: InputFilter,
-}
-
-#[async_trait]
-impl<I: Input> Input for FilteredInput<I> {
-    async fn handle_message(&self, ctx: &Context, message: Message) -> Option<ButtonAction> {
-        if !self.filter.check(ctx, &message).await {
-            return None;
-        }
-        self.input.handle_message(ctx, message).await
-    }
-}
-
-/// A group of inputs evaluated in declaration order, stopping at the first match.
-pub struct CombinedInput {
-    inputs: MultiInput,
-    filter: Option<InputFilter>,
-}
-
-#[bon]
-impl CombinedInput {
-    #[builder]
-    #[must_use]
-    pub fn new(#[builder(field)] inputs: Vec<Box<dyn Input>>, filter: Option<InputFilter>) -> Self {
-        let inputs = inputs
-            .into_iter()
-            .fold(MultiInput::new(), |group, input| group.input_boxed(input));
-        Self {
-            inputs,
-            filter,
-        }
-    }
-}
-
-impl<S> CombinedInputBuilder<S>
-where
-    S: combined_input_builder::State,
-{
-    pub fn input(mut self, input: impl Input) -> Self {
-        self.inputs.push(Box::new(input));
-        self
-    }
-}
-
-#[async_trait]
-impl Input for CombinedInput {
-    async fn handle_message(&self, ctx: &Context, message: Message) -> Option<ButtonAction> {
-        if let Some(filter) = &self.filter {
-            if !filter.check(ctx, &message).await {
-                return None;
-            }
-        }
-        self.inputs.handle_message(ctx, message).await
     }
 }
 

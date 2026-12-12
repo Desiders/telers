@@ -42,8 +42,8 @@ pub(super) use kbd::MultiKeyboard;
 pub(crate) use widget::ensure_widgets;
 
 pub use input::{
-    CombinedInput, FilteredInput, Input, InputFilter, InputFilterContext, MessageInput,
-    MessageInputContext, TextInput, TextInputContext,
+    CombinedInput, FilteredInput, Input, InputFilter, MessageInput, MessageInputContext, TextInput,
+    TextInputContext,
 };
 pub use kbd::{
     sync_scroll, sync_scrolls, BaseScroll, Button, ButtonAction, ButtonAppearance, ButtonStyle,

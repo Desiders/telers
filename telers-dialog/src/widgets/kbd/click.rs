@@ -44,6 +44,7 @@ impl ClickContext {
         }
     }
 
+    #[inline]
     #[must_use]
     pub fn with_data(mut self, data: DataMap) -> Self {
         self.data = Arc::new(data);

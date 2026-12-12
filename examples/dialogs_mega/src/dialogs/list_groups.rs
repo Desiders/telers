@@ -2,6 +2,7 @@
 
 use telers::serialization::{json, Value};
 use telers_dialog::{
+    entities::DataMap,
     widgets::{
         keyboard, text, Button, ButtonAction, Checkbox, ClickContext, FormatText, InlineKeyboard,
         Keyboard, KeyboardGroup, ListGroup, NumberedPager, Scroll,
@@ -13,18 +14,19 @@ use crate::common::{main_menu_button, optional_line, FRUITS};
 
 pub const STATE: &str = "list_groups";
 
+fn fruits(_data: &DataMap) -> impl Iterator<Item = Value> {
+    FRUITS
+        .iter()
+        .map(|fruit| json!({"id": fruit.id, "name": fruit.name, "emoji": fruit.emoji}))
+}
+
+async fn pick_fruit(click: ClickContext) -> ButtonAction {
+    ButtonAction::set_dialog_value("last_item", click.data["item"]["name"].clone())
+}
+
 fn fruit_rows() -> impl Keyboard + Scroll {
     ListGroup::builder("fruit_rows")
-        .items_getter(|_data| {
-            FRUITS
-                .iter()
-                .map(|fruit| {
-                    json!({
-                        "id": fruit.id, "name": fruit.name, "emoji": fruit.emoji,
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
+        .items_getter(fruits)
         .id_getter(|item: &Value| item["id"].as_str().unwrap_or_default().to_owned())
         .page_size(2)
         .kbd(
@@ -38,16 +40,7 @@ fn fruit_rows() -> impl Keyboard + Scroll {
                 )
                 .keyboard(
                     InlineKeyboard::builder()
-                        .row([Button::on_click(
-                            "pick",
-                            "Pick",
-                            |click: ClickContext| async move {
-                                ButtonAction::set_dialog_value(
-                                    "last_item",
-                                    click.data.get("item_id").cloned().unwrap_or_default(),
-                                )
-                            },
-                        )])
+                        .row([Button::on_click("pick", "Pick", pick_fruit)])
                         .build(),
                 )
                 .build(),
