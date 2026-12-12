@@ -1,14 +1,18 @@
-//! Helper utilities around the core routing flow.
+//! Tools for messages, links and bot setup.
 //!
-//! - [`text`] contains utilities for building, formatting and rendering message text
-//!   with entities (HTML / `MarkdownV2`)
-//! - [`chat_action`] keeps a chat action like "typing" alive during long-running
-//!   operations via [`ChatActionSender`]
-//! - [`deep_linking`] encodes and decodes payloads for Telegram deep links
-//! - [`keyboard`] contains builders for inline and reply keyboards
-//! - [`media_group`] contains a builder for media groups (albums)
-//! - [`token`] validates a bot token and extracts the bot id from it
-//! - [`signal`] (feature `signal`) provides a [`shutdown_signal`] future for graceful shutdown
+//! | Task | Use |
+//! | --- | --- |
+//! | Format outgoing text or recover formatting from a message | [`text`] |
+//! | Arrange inline buttons or a reply keyboard | [`keyboard`] |
+//! | Send photos or videos as an album | [`MediaGroupBuilder`] |
+//! | Show a typing indicator during a slow operation | [`ChatActionSender`] |
+//! | Pass a payload to `/start` or open a Mini App | [`deep_linking`] |
+//! | Check a token's format or read the bot ID | [`token`] |
+//!
+//! With `signal`, pass `shutdown_signal()` to
+//! [`with_graceful_shutdown`](crate::dispatcher::ServePolling::with_graceful_shutdown).
+//! With `webapp-validation`, use `safe_parse_webapp_init_data` to verify and parse
+//! Mini App data or `check_signature` to verify login widget fields.
 
 mod error;
 

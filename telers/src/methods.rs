@@ -1,47 +1,53 @@
-//! Telegram Bot API methods and their request builders.
+//! Build a Telegram request, then send it with [`Bot::send`](crate::Bot::send).
 //!
-//! This module re-exports all generated method structs from the `crate::methods` module.
-//! Each method follows a builder style:
-//! - required arguments are passed to `new(...)`
-//! - optional arguments are set by chainable builder methods
-//! - optional fields also have `_option(...)` variants to pass `Option<T>` directly
-//!   (including `None` to clear/unset a field)
+//! # Reply to an update
 //!
-//! When responding to an event, [`MessageShortcuts`](crate::types::MessageShortcuts) and
-//! [`CallbackQueryShortcuts`](crate::types::CallbackQueryShortcuts) fill identifiers from the event.
-//! They return these same method builders and are included in [`prelude`](crate::prelude).
+//! Import [`telers::prelude::*`](crate::prelude) to use the shortcuts.
+//! They fill in IDs from the event and return builders you can customize.
 //!
-//! # Examples
+//! | Shortcut | Request |
+//! | --- | --- |
+//! | `message.answer("Hi")` | [`SendMessage`] to the same chat |
+//! | `message.reply("Hi")` | [`SendMessage`] as a reply to this message |
+//! | `message.answer_photo(file)` | [`SendPhoto`] with an [`InputFile`](crate::types::InputFile) |
+//! | `message.copy_to(chat_id)` or `message.forward(chat_id)` | [`CopyMessage`] or [`ForwardMessage`] |
+//! | `message.edit_text().text("Updated")` | [`EditMessageText`] for this message |
+//! | `query.answer().text("Done")` | [`AnswerCallbackQuery`] for a button click |
+//!
 //! ```rust
 //! use telers::prelude::*;
 //!
 //! async fn reply(bot: Bot, message: Message) -> HandlerResult<()> {
-//!     bot.send(message.reply("Hello!").disable_notification(true))
-//!         .await?;
+//!     let request = message.reply("Hello!").disable_notification(true);
+//!     let sent = bot.send(request).await?;
+//!     bot.send(sent.edit_text().text("Updated")).await?;
 //!     Ok(())
 //! }
-//!
-//! async fn answer_callback(bot: Bot, query: CallbackQuery) -> HandlerResult<()> {
-//!     bot.send(query.answer().text("Done")).await?;
-//!     Ok(())
-//! }
+//! # use telers::types::{ChatPrivate, InputFile, MessageText};
+//! # let message = MessageText::new(1, 0, ChatPrivate::new(42), "Hi");
+//! # assert!(message.answer("Hi").reply_parameters.is_none());
+//! # assert!(message.reply("Hi").reply_parameters.is_some());
+//! # let _ = message.answer_photo(InputFile::fs("photo.jpg"));
+//! # let _ = message.copy_to(42_i64);
+//! # let _ = message.forward(42_i64);
 //! ```
+//!
+//! # Send without an incoming message
+//!
+//! Construct the method directly and specify the destination. Use an
+//! `_option` setter to pass an optional value or clear a field with `None`.
 //!
 //! ```rust
-//! use telers::{errors::SessionErrorKind, methods::SendMessage, Bot};
+//! use telers::methods::SendMessage;
 //!
-//! async fn send_text(bot: Bot) -> Result<(), SessionErrorKind> {
-//!     let request = SendMessage::new("Hello world!")
-//!         .chat_id(1_i64)
-//!         // Regular builder setter.
-//!         .disable_notification(true)
-//!         // `_option(...)` variant for Option<T> values.
-//!         .disable_notification_option(Some(true));
-//!
-//!     bot.send(request).await?;
-//!     Ok(())
-//! }
+//! let silent = Some(true);
+//! let request = SendMessage::new("Daily report")
+//!     .chat_id(42_i64)
+//!     .disable_notification_option(silent);
+//! assert_eq!(request.disable_notification, Some(true));
 //! ```
+//!
+//! See [`client`](crate::client) for timeouts, retries and file transfers.
 pub use telers_methods::methods::*;
 
 pub(crate) mod non_telegram;
