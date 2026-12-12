@@ -28,6 +28,14 @@ fn message(id: i64, message: impl Into<Message>) -> Arc<Update> {
     Arc::new(Update::Message(UpdateMessage::new(id, message)))
 }
 
+fn assert_rejected(dispatcher: &mut Dispatcher, bot: &Bot, update: Arc<Update>) {
+    let mut response = spawn(dispatcher.feed_update(bot.clone(), update));
+    assert!(matches!(
+        assert_ready!(response.poll()).unwrap().propagate_result,
+        PropagateEventResult::Rejected
+    ));
+}
+
 #[tokio::test(start_paused = true)]
 async fn out_of_order_items_reach_the_handler_once_after_the_last_new_item() {
     let router: Router = Router::new("albums").on_message(|observer| {
@@ -52,41 +60,27 @@ async fn out_of_order_items_reach_the_handler_once_after_the_last_new_item() {
     let bot = Bot::default();
     let mut dispatcher = Dispatcher::from_router(bot.clone(), router);
     let mut other = dispatcher.clone();
-    let mut first = dispatcher.clone();
     let video = MessageVideo::new(2, 0, ChatPrivate::new(7), Video::new("v", "v", 8, 8, 1))
         .media_group_id("a");
-    let mut second = spawn(other.feed_update(bot.clone(), message(2, video)));
-    assert_pending!(second.poll());
+    let mut waiting = spawn(other.feed_update(bot.clone(), message(2, video)));
+    assert_pending!(waiting.poll());
     advance(Duration::from_millis(40)).await;
-    let mut first =
-        spawn(first.feed_update(bot.clone(), message(1, photo(1, 7, "a").caption("album"))));
-    assert_pending!(first.poll());
+    let first = message(1, photo(1, 7, "a").caption("album"));
+    assert_rejected(&mut dispatcher, &bot, first.clone());
     advance(Duration::from_millis(70)).await;
-    assert!(matches!(
-        assert_ready!(second.poll()).unwrap().propagate_result,
-        PropagateEventResult::Rejected
-    ));
+    assert_pending!(waiting.poll());
 
-    let mut third = spawn(dispatcher.feed_update(bot.clone(), message(3, photo(3, 7, "a"))));
-    assert!(matches!(
-        assert_ready!(third.poll()).unwrap().propagate_result,
-        PropagateEventResult::Rejected
-    ));
-    drop(third);
+    assert_rejected(&mut dispatcher, &bot, message(3, photo(3, 7, "a")));
     advance(Duration::from_millis(50)).await;
-    assert_pending!(first.poll());
-    let mut duplicate = spawn(dispatcher.feed_update(bot, message(4, photo(3, 7, "a"))));
-    assert!(matches!(
-        assert_ready!(duplicate.poll()).unwrap().propagate_result,
-        PropagateEventResult::Rejected
-    ));
+    assert_pending!(waiting.poll());
+    assert_rejected(&mut dispatcher, &bot, message(4, photo(3, 7, "a")));
     advance(Duration::from_millis(51)).await;
-    let response = assert_ready!(first.poll()).unwrap();
+    let response = assert_ready!(waiting.poll()).unwrap();
     assert!(matches!(
         response.propagate_result,
         PropagateEventResult::Handled(_)
     ));
-    assert_eq!(response.request.update.update_id(), 1);
+    assert!(Arc::ptr_eq(&response.request.update, &first));
 }
 
 #[tokio::test(start_paused = true)]
@@ -157,19 +151,22 @@ async fn concurrent_albums_are_scoped_to_the_bot_chat_connection_and_update_type
 }
 
 #[tokio::test(start_paused = true)]
-async fn cancelling_the_wait_or_finishing_an_album_frees_its_key() {
+async fn the_same_update_can_start_an_album_after_cancellation_or_completion() {
     let router: Router = Router::new("albums")
         .on_all(|observer| observer.register_outer_middleware(MediaGroup::new()));
     let bot = Bot::default();
     let mut dispatcher = Dispatcher::from_router(bot.clone(), router);
-    let mut cancelled = spawn(dispatcher.feed_update(bot.clone(), message(1, photo(1, 7, "a"))));
+    let mut other = dispatcher.clone();
+    let update = message(2, photo(2, 7, "a"));
+    let mut cancelled = spawn(other.feed_update(bot.clone(), update.clone()));
     assert_pending!(cancelled.poll());
+    assert_rejected(&mut dispatcher, &bot, message(1, photo(1, 7, "a")));
     drop(cancelled);
 
-    for id in [2, 3] {
+    for _ in 0..2 {
         let start = Instant::now();
-        let response = dispatcher
-            .feed_update(bot.clone(), message(id, photo(id, 7, "a")))
+        let response = other
+            .feed_update(bot.clone(), update.clone())
             .await
             .unwrap();
         let album = response
@@ -178,13 +175,13 @@ async fn cancelling_the_wait_or_finishing_an_album_frees_its_key() {
             .get::<Album>("media_group")
             .unwrap();
         assert_eq!(album.messages.len(), 1);
-        assert_eq!(album.messages[0].message_id(), id);
+        assert_eq!(album.messages[0].message_id(), 2);
         assert_eq!(start.elapsed(), Duration::from_millis(500));
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn late_items_start_a_new_album_even_before_the_previous_timer_is_polled() {
+async fn items_join_the_album_until_the_waiting_request_takes_it() {
     let router: Router = Router::new("albums").on_update_middleware(MediaGroup::new());
     let bot = Bot::default();
     let mut dispatcher = Dispatcher::from_router(bot.clone(), router);
@@ -193,28 +190,27 @@ async fn late_items_start_a_new_album_even_before_the_previous_timer_is_polled()
     let mut first = spawn(dispatcher.feed_update(bot.clone(), update.clone()));
     assert_pending!(first.poll());
     advance(Duration::from_millis(501)).await;
-    let mut retry = spawn(other.feed_update(bot.clone(), update));
-    assert!(matches!(
-        assert_ready!(retry.poll()).unwrap().propagate_result,
-        PropagateEventResult::Rejected
-    ));
-    drop(retry);
-    let mut late = spawn(other.feed_update(bot, message(2, photo(2, 7, "a"))));
-    assert_pending!(late.poll());
+    assert_rejected(&mut other, &bot, update);
+    assert_rejected(&mut other, &bot, message(2, photo(2, 7, "a")));
+    assert_pending!(first.poll());
+    advance(Duration::from_millis(501)).await;
     let response = assert_ready!(first.poll()).unwrap();
     let album = response
         .request
         .context
         .get::<Album>("media_group")
         .unwrap();
-    assert_eq!(album.messages.len(), 1);
-    advance(Duration::from_millis(501)).await;
-    let response = assert_ready!(late.poll()).unwrap();
+    assert_eq!(album.messages.len(), 2);
+
+    let response = other
+        .feed_update(bot, message(3, photo(3, 7, "a")))
+        .await
+        .unwrap();
     let album = response
         .request
         .context
         .get::<Album>("media_group")
         .unwrap();
     assert_eq!(album.messages.len(), 1);
-    assert_eq!(album.messages[0].message_id(), 2);
+    assert_eq!(album.messages[0].message_id(), 3);
 }

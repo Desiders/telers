@@ -9,8 +9,7 @@ use crate::{
 };
 
 use std::{
-    collections::{BTreeMap, HashMap},
-    mem,
+    collections::{btree_map::Entry, BTreeMap, HashMap},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -42,57 +41,21 @@ struct Pending {
     deadline: Instant,
 }
 
-type Groups = Mutex<HashMap<Arc<GroupKey>, Vec<Pending>>>;
+type Groups = Mutex<HashMap<Arc<GroupKey>, Pending>>;
 
-// Only the request with the lowest message ID continues through the router.
-// An expired group may still be waiting for its timer to be polled.
-struct Waiter<'a> {
+// Remove the unfinished album if the first request is cancelled while waiting.
+struct GroupGuard<'a> {
     groups: &'a Groups,
-    key: Arc<GroupKey>,
-    update: &'a Arc<Update>,
+    key: Option<&'a GroupKey>,
 }
 
-impl Waiter<'_> {
-    fn is_first(&self, group: &Pending) -> bool {
-        group
-            .updates
-            .first_key_value()
-            .is_some_and(|(_, first)| Arc::ptr_eq(first, self.update))
-    }
-
-    async fn wait(&self, mut deadline: Instant) -> Option<Album> {
-        let updates = loop {
-            sleep_until(deadline).await;
-            let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
-            let group = groups
-                .get_mut(&self.key)?
-                .iter_mut()
-                .find(|group| self.is_first(group))?;
-            deadline = group.deadline;
-            if Instant::now() >= deadline {
-                break mem::take(&mut group.updates);
-            }
-        };
-
-        let messages = updates
-            .into_values()
-            .map(Arc::unwrap_or_clone)
-            .map(|update| Message::try_from(update).expect("only message updates are grouped"))
-            .collect();
-        Some(Album {
-            messages,
-        })
-    }
-}
-
-impl Drop for Waiter<'_> {
+impl Drop for GroupGuard<'_> {
     fn drop(&mut self) {
-        let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(pending) = groups.get_mut(&self.key) {
-            pending.retain(|group| !group.updates.is_empty() && !self.is_first(group));
-            if pending.is_empty() {
-                groups.remove(&self.key);
-            }
+        if let Some(key) = self.key {
+            self.groups
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(key);
         }
     }
 }
@@ -104,7 +67,7 @@ impl Drop for Waiter<'_> {
 /// Telegram sends no end marker. Albums may be incomplete, and late items
 /// can form a separate album.
 ///
-/// Register this before FSM event isolation so items can arrive concurrently.
+/// Updates must be processed concurrently. Register this before FSM event isolation.
 ///
 /// ```rust
 /// use telers::{
@@ -154,40 +117,61 @@ impl MediaGroup {
         self
     }
 
-    async fn collect(&self, key: GroupKey, message_id: i64, update: &Arc<Update>) -> Option<Album> {
-        let key = Arc::new(key);
-        let deadline = {
+    async fn collect(
+        &self,
+        key: GroupKey,
+        message_id: i64,
+        update: &Arc<Update>,
+    ) -> Option<(Arc<Update>, Album)> {
+        let (key, mut deadline) = {
             let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
-            let pending = groups.entry(key.clone()).or_default();
-            if pending
-                .iter()
-                .any(|group| group.updates.contains_key(&message_id))
-            {
+            let deadline = Instant::now() + self.timeout;
+            if let Some(group) = groups.get_mut(&key) {
+                if let Entry::Vacant(entry) = group.updates.entry(message_id) {
+                    entry.insert(update.clone());
+                    group.deadline = deadline;
+                }
                 return None;
             }
-            let now = Instant::now();
-            let deadline = now + self.timeout;
-            if let Some(group) = pending.last_mut().filter(|group| group.deadline > now) {
-                group.updates.insert(message_id, update.clone());
-                group.deadline = deadline;
-                if group.updates.first_key_value()?.0 != &message_id {
-                    return None;
-                }
-            } else {
-                pending.push(Pending {
+
+            let key = Arc::new(key);
+            groups.insert(
+                key.clone(),
+                Pending {
                     updates: BTreeMap::from([(message_id, update.clone())]),
                     deadline,
-                });
-            }
-            deadline
+                },
+            );
+            (key, deadline)
         };
-        Waiter {
+
+        let mut guard = GroupGuard {
             groups: &self.groups,
-            key,
-            update,
-        }
-        .wait(deadline)
-        .await
+            key: Some(&key),
+        };
+        let updates = loop {
+            sleep_until(deadline).await;
+            let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
+            deadline = groups.get(&key)?.deadline;
+            if Instant::now() >= deadline {
+                guard.key = None;
+                break groups.remove(&key)?.updates;
+            }
+        };
+
+        // The first update to arrive may not be the first message in the album.
+        let first = updates.first_key_value()?.1.clone();
+        let messages = updates
+            .into_values()
+            .map(Arc::unwrap_or_clone)
+            .map(|update| Message::try_from(update).expect("only message updates are grouped"))
+            .collect();
+        Some((
+            first,
+            Album {
+                messages,
+            },
+        ))
     }
 }
 
@@ -220,7 +204,7 @@ impl<Client: Send + Sync + 'static> Middleware<Client> for MediaGroup {
             update_type: UpdateType::from(update),
             media_group_id: id.into(),
         };
-        let Some(album) = self
+        let Some((first, album)) = self
             .collect(key, message.message_id(), &request.update)
             .await
         else {
@@ -230,6 +214,7 @@ impl<Client: Send + Sync + 'static> Middleware<Client> for MediaGroup {
             ));
         };
 
+        request.update = first;
         request.context.insert("media_group", album);
         next(request).await
     }
