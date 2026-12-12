@@ -4,7 +4,7 @@ use crate::{
     serialization::{DeserializeOwned, Serialize},
     FromContext,
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// Context is used to manage state and data of the user in specified storage
 #[derive(FromContext)]
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 )]
 pub struct Context<S> {
     storage: S,
-    key: StorageKey,
+    pub(crate) key: Arc<StorageKey>,
 }
 
 impl<S> Context<S> {
@@ -25,8 +25,14 @@ impl<S> Context<S> {
     pub fn new(storage: S, key: StorageKey) -> Self {
         Self {
             storage,
-            key,
+            key: Arc::new(key),
         }
+    }
+
+    /// The conversation key after applying the middleware's strategy and destiny.
+    #[must_use]
+    pub fn key(&self) -> &StorageKey {
+        &self.key
     }
 }
 

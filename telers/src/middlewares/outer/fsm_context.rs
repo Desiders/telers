@@ -3,20 +3,41 @@ use crate::{
     context::Context as RequestContext,
     errors::{EventErrorKind, MiddlewareError},
     fsm::{
-        storage::base::{StorageKey, DEFAULT_DESTINY},
-        strategy::Strategy,
-        Context, Storage,
+        storage::{base::DEFAULT_DESTINY, Error as StorageError},
+        Context, DisabledEventIsolation, EventIsolation, Storage, StorageKey, Strategy,
     },
     types::{Chat, User},
     Request,
 };
 
-use std::fmt::{self, Debug, Formatter};
-use tracing::instrument;
+use std::{
+    any::Any,
+    fmt::{self, Debug, Formatter},
+    sync::Arc,
+};
+use tokio::task_local;
+use tracing::{event, instrument, Level};
+
+// `on_all` nests event-specific routing inside the update observer. Scope the
+// lock to this call so error routing can reacquire it with the same request.
+task_local! {
+    static ACTIVE_LOCK: Box<dyn Any + Send>;
+}
+
+fn already_locked<I: EventIsolation + 'static>(isolation: &I, key: &StorageKey) -> bool {
+    ACTIVE_LOCK
+        .try_with(|active| {
+            active
+                .downcast_ref::<(I, Arc<StorageKey>)>()
+                .is_some_and(|(owner, held)| isolation.same_lock(key, owner, held))
+        })
+        .unwrap_or(false)
+}
 
 /// Middleware for creating FSM [`Context`]
 #[derive(Clone)]
-pub struct FSMContext<S> {
+pub struct FSMContext<S, I = DisabledEventIsolation> {
+    isolation: I,
     storage: S,
     strategy: Strategy,
     destiny: &'static str,
@@ -28,11 +49,58 @@ impl<S> FSMContext<S> {
     pub fn new(storage: S) -> Self {
         Self {
             storage,
+            isolation: DisabledEventIsolation,
             strategy: Strategy::default(),
             destiny: DEFAULT_DESTINY,
         }
     }
 
+    /// Serialize updates for the same conversation, including state filters and handlers.
+    ///
+    /// By default, updates run concurrently. Register this middleware once on
+    /// the update observer so one lock covers all event types and child routers.
+    /// The conversation key follows [`strategy`](Self::strategy) and [`destiny`](Self::destiny).
+    ///
+    /// With `memory-storage`, share the isolation instance across routers.
+    ///
+    /// ```rust
+    /// # #[cfg(feature = "memory-storage")]
+    /// # {
+    /// use telers::{
+    ///     fsm::{MemoryEventIsolation, MemoryStorage},
+    ///     middlewares::outer::FSMContext,
+    ///     Router,
+    /// };
+    ///
+    /// let fsm = FSMContext::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new());
+    /// let router: Router = Router::new("main").on_update_middleware(fsm);
+    /// # }
+    /// ```
+    ///
+    /// With `redis-storage`, derive the lock from the same storage and key builder.
+    ///
+    /// ```rust
+    /// # #[cfg(feature = "redis-storage")]
+    /// # {
+    /// use telers::{fsm::RedisStorage, middlewares::outer::FSMContext};
+    ///
+    /// let storage = RedisStorage::new("redis://127.0.0.1/").unwrap();
+    /// let isolation = storage.event_isolation();
+    /// let fsm = FSMContext::new(storage).isolation(isolation);
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn isolation<I: EventIsolation>(self, isolation: I) -> FSMContext<S, I> {
+        FSMContext {
+            isolation,
+            storage: self.storage,
+            strategy: self.strategy,
+            destiny: self.destiny,
+        }
+    }
+}
+
+impl<S, I> FSMContext<S, I> {
     #[inline]
     #[must_use]
     pub fn strategy(self, val: Strategy) -> Self {
@@ -58,15 +126,11 @@ where
 {
     #[inline]
     fn default() -> Self {
-        Self {
-            storage: S::default(),
-            strategy: Strategy::default(),
-            destiny: DEFAULT_DESTINY,
-        }
+        Self::new(S::default())
     }
 }
 
-impl<S> Debug for FSMContext<S> {
+impl<S, I> Debug for FSMContext<S, I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("FSMContext")
             .field("strategy", &self.strategy)
@@ -75,7 +139,7 @@ impl<S> Debug for FSMContext<S> {
     }
 }
 
-impl<S> FSMContext<S>
+impl<S, I> FSMContext<S, I>
 where
     S: Clone,
 {
@@ -145,10 +209,11 @@ where
     }
 }
 
-impl<Client, S> Middleware<Client> for FSMContext<S>
+impl<Client, S, I> Middleware<Client> for FSMContext<S, I>
 where
     Client: Send + Sync + 'static,
     S: Storage + Send + Sync + 'static,
+    I: EventIsolation + Send + Sync + 'static,
 {
     #[instrument(skip_all)]
     async fn call(
@@ -156,25 +221,56 @@ where
         mut request: Request<Client>,
         next: Next<Client>,
     ) -> MiddlewareResult<Client> {
-        if let Some(fsm_context) = self.resolve_event_context(request.bot.id, &request.context) {
-            let state = match fsm_context.get_state().await {
-                Ok(state) => state,
-                Err(err) => {
-                    return Err((
-                        EventErrorKind::Middleware(MiddlewareError::new(err.into())),
-                        request,
-                    ));
-                }
-            };
-            if let Some(state) = state {
-                request.context.insert("fsm_state", state);
-            }
+        request.context.insert("fsm_storage", self.storage.clone());
+        let Some(context) = self.resolve_event_context(request.bot.id, &request.context) else {
+            return next(request).await;
+        };
 
-            request.context.insert("fsm_context", fsm_context);
+        if !I::ENABLED || already_locked(&self.isolation, context.key()) {
+            return route(request, context, next).await;
         }
 
-        request.context.insert("fsm_storage", self.storage.clone());
+        let guard = match self.isolation.lock(context.key()).await {
+            Ok(guard) => guard,
+            Err(err) => return Err((middleware_error(err), request)),
+        };
+        let active = Box::new((self.isolation.clone(), Arc::clone(&context.key)));
+        let result = ACTIVE_LOCK
+            .scope(active, route(request, context, next))
+            .await;
 
-        next(request).await
+        match (result, self.isolation.unlock(guard).await) {
+            (Ok(response), Err(err)) => Err((middleware_error(err), response.request)),
+            (Err(failure), Err(err)) => {
+                event!(Level::ERROR, error = %err, "Failed to release FSM lock after routing failed");
+                Err(failure)
+            }
+            (result, Ok(())) => result,
+        }
     }
+}
+
+async fn route<Client, S>(
+    mut request: Request<Client>,
+    context: Context<S>,
+    next: Next<Client>,
+) -> MiddlewareResult<Client>
+where
+    S: Storage + Send + Sync + 'static,
+{
+    match context.get_state().await {
+        Ok(Some(state)) => {
+            request.context.insert("fsm_state", state);
+        }
+        Ok(None) => {
+            request.context.remove::<Box<str>>("fsm_state");
+        }
+        Err(err) => return Err((middleware_error(err.into()), request)),
+    }
+    request.context.insert("fsm_context", context);
+    next(request).await
+}
+
+fn middleware_error(err: StorageError) -> EventErrorKind {
+    EventErrorKind::Middleware(MiddlewareError::from(err))
 }

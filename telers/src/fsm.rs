@@ -61,6 +61,17 @@
 //! at a later step. [`set_previous_state`](Context::set_previous_state) goes back
 //! one step. [`finish`](Context::finish) clears both the state history and data.
 //!
+//! # Concurrent updates
+//!
+//! By default, two updates can read the same state and both run the same step.
+//! Enable [event isolation](crate::middlewares::outer::FSMContext::isolation)
+//! to let one update at a time read the state, run filters and finish its handler.
+//! Other conversations can still run concurrently.
+//!
+//! Use `MemoryEventIsolation` for one process or `storage.event_isolation()`
+//! on Redis when several workers share state. Register the middleware once
+//! with [`Router::on_update_middleware`](crate::Router::on_update_middleware).
+//!
 //! # Who shares a conversation?
 //!
 //! Set [`strategy`](crate::middlewares::outer::FSMContext::strategy) on the middleware.
@@ -81,11 +92,13 @@ pub mod storage;
 pub mod strategy;
 
 pub use context::Context;
-pub use storage::{Storage, StorageKey};
+pub use storage::{DisabledEventIsolation, EventIsolation, Storage, StorageKey};
 pub use strategy::Strategy;
 
 #[cfg(feature = "redis-storage")]
-pub use storage::{KeyBuilderImpl as RedisDefaultKeyBuilder, Redis as RedisStorage};
+pub use storage::{
+    KeyBuilderImpl as RedisDefaultKeyBuilder, Redis as RedisStorage, RedisEventIsolation,
+};
 
 #[cfg(feature = "memory-storage")]
-pub use storage::Memory as MemoryStorage;
+pub use storage::{Memory as MemoryStorage, MemoryEventIsolation};

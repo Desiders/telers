@@ -3,7 +3,11 @@ use crate::{
     serialization::{DeserializeOwned, Serialize},
 };
 use std::{
-    borrow::Cow, collections::HashMap, error::Error as StdError, fmt::Debug, future::Future,
+    borrow::Cow,
+    collections::HashMap,
+    error::Error as StdError,
+    fmt::Debug,
+    future::{ready, Future},
 };
 use thiserror;
 
@@ -81,6 +85,54 @@ impl From<Error> for HandlerError {
 impl From<Error> for MiddlewareError {
     fn from(err: Error) -> Self {
         Self::new(err)
+    }
+}
+
+/// Serializes updates for the same conversation. Clones must share the same locks.
+///
+/// The FSM middleware acquires the lock before loading state and releases it
+/// after routing. A cancelled update drops the guard without calling `unlock`.
+pub trait EventIsolation: Clone {
+    /// Whether this policy needs a lock around routing.
+    const ENABLED: bool = true;
+
+    /// Keeps the key locked until released or dropped.
+    type Guard: Send;
+
+    /// Whether a nested observer would wait for the lock already held by this update.
+    fn same_lock(&self, key: &StorageKey, _other: &Self, other_key: &StorageKey) -> bool {
+        key == other_key
+    }
+
+    /// Wait for exclusive access to this conversation.
+    ///
+    /// # Errors
+    /// Returns an error if the lock could not be acquired.
+    fn lock(&self, key: &StorageKey) -> impl Future<Output = Result<Self::Guard, Error>> + Send;
+
+    /// Release the guard. Remote backends can wait for confirmation here.
+    ///
+    /// # Errors
+    /// Returns an error if the lock could not be released.
+    fn unlock(&self, guard: Self::Guard) -> impl Future<Output = Result<(), Error>> + Send {
+        async move {
+            drop(guard);
+            Ok(())
+        }
+    }
+}
+
+/// The default policy lets updates run concurrently, even for the same key.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisabledEventIsolation;
+
+impl EventIsolation for DisabledEventIsolation {
+    type Guard = ();
+
+    const ENABLED: bool = false;
+
+    fn lock(&self, _key: &StorageKey) -> impl Future<Output = Result<(), Error>> + Send {
+        ready(Ok(()))
     }
 }
 
