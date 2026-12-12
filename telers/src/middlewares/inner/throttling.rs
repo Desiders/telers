@@ -8,24 +8,31 @@
 use super::base::{Middleware, MiddlewareResult, Next};
 use crate::{
     client::Reqwest,
+    errors::MiddlewareError,
     event::{telegram::HandlerResponse, EventReturn},
     types::{Chat, User},
     Request,
 };
 
-use self::strategy::IdPair;
-pub use self::strategy::Strategy;
+#[cfg(feature = "redis-storage")]
+pub use self::redis::RedisStorage;
+pub use self::{
+    storage::{MemoryStorage, Storage},
+    strategy::{IdPair, Strategy},
+};
 
 use futures_util::future::BoxFuture;
 use std::{
-    collections::HashMap,
     fmt::{self, Display, Formatter},
     future::Future,
-    sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+    sync::Arc,
+    time::Duration,
 };
 use tracing::{event, Level};
 
+#[cfg(feature = "redis-storage")]
+mod redis;
+mod storage;
 pub mod strategy;
 
 /// Information about a throttled request.
@@ -37,7 +44,6 @@ pub struct ThrottledInfo {
     pub time_left: Duration,
 }
 
-type Timestamps = Arc<Mutex<HashMap<IdPair, (Instant, u64)>>>;
 type OnThrottledCallback<Client> =
     dyn Fn(&Request<Client>, ThrottledInfo) -> BoxFuture<'static, ()> + Send + Sync;
 
@@ -51,14 +57,14 @@ type OnThrottledCallback<Client> =
 /// throttles per chat, [`Strategy::UserInThread`] per user and thread pair.
 ///
 /// Requests that exceed the rate are skipped (the handler is not called) and an info log is emitted.
-/// Timestamps of expired keys are pruned when a new key is inserted, so the memory usage is
-/// bounded by the number of keys inserted since the last prune.
+/// By default, clones share an in-memory limit per bot. To share limits across replicas,
+/// pass a `RedisStorage` to [`storage`](Self::storage) with the `redis-storage` feature enabled.
 ///
 /// [`UserContext`]: crate::middlewares::outer::UserContext
-pub struct Throttling<Client = Reqwest> {
+pub struct Throttling<Client = Reqwest, S = MemoryStorage> {
     strategy: Strategy,
     rate: Duration,
-    timestamps: Timestamps,
+    storage: S,
     on_throttled: Option<Arc<OnThrottledCallback<Client>>>,
 }
 
@@ -68,8 +74,21 @@ impl<Client: Send + Sync + 'static> Throttling<Client> {
         Self {
             strategy: Strategy::UserInChat,
             rate,
-            timestamps: Arc::new(Mutex::new(HashMap::new())),
+            storage: MemoryStorage::new(),
             on_throttled: None,
+        }
+    }
+}
+
+impl<Client: Send + Sync + 'static, S> Throttling<Client, S> {
+    /// Use a shared store for the rate limit and the number of skipped requests.
+    #[must_use]
+    pub fn storage<T: Storage>(self, storage: T) -> Throttling<Client, T> {
+        Throttling {
+            strategy: self.strategy,
+            rate: self.rate,
+            storage,
+            on_throttled: self.on_throttled,
         }
     }
 
@@ -106,37 +125,38 @@ impl<Client: Send + Sync + 'static> Throttling<Client> {
     }
 }
 
-impl<Client> Clone for Throttling<Client> {
+impl<Client, S: Clone> Clone for Throttling<Client, S> {
     fn clone(&self) -> Self {
         Self {
             strategy: self.strategy,
             rate: self.rate,
-            timestamps: Arc::clone(&self.timestamps),
+            storage: self.storage.clone(),
             on_throttled: self.on_throttled.clone(),
         }
     }
 }
 
-impl<Client> fmt::Debug for Throttling<Client> {
+impl<Client, S> fmt::Debug for Throttling<Client, S> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Throttling")
             .field("strategy", &self.strategy)
             .field("rate", &self.rate)
-            .field("timestamps", &self.timestamps)
+            .field("storage", &std::any::type_name::<S>())
             .field("on_throttled", &self.on_throttled.is_some())
             .finish()
     }
 }
 
-impl<Client> Display for Throttling<Client> {
+impl<Client, S> Display for Throttling<Client, S> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "Throttling")
     }
 }
 
-impl<Client> Middleware<Client> for Throttling<Client>
+impl<Client, S> Middleware<Client> for Throttling<Client, S>
 where
     Client: Send + Sync + 'static,
+    S: Storage,
 {
     async fn call(
         &mut self,
@@ -160,29 +180,11 @@ where
             .strategy
             .apply(chat_id, user_id, message_thread_id, business_connection_id);
 
-        let now = Instant::now();
-        let throttled = {
-            let mut timestamps = self
-                .timestamps
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if !timestamps.contains_key(&key) {
-                timestamps.retain(|_, (last, _)| now.duration_since(*last) < self.rate);
-            }
-            match timestamps.get_mut(&key) {
-                Some((last, exceeded_count)) if now.duration_since(*last) < self.rate => {
-                    *exceeded_count += 1;
-                    Some(ThrottledInfo {
-                        exceeded_count: *exceeded_count,
-                        time_left: self.rate.saturating_sub(now.duration_since(*last)),
-                    })
-                }
-                _ => {
-                    timestamps.insert(key, (now, 0));
-                    None
-                }
-            }
-        };
+        let throttled = self
+            .storage
+            .check(request.bot.id, key, self.rate)
+            .await
+            .map_err(MiddlewareError::new)?;
         if let Some(info) = throttled {
             event!(
                 Level::INFO,
@@ -221,7 +223,7 @@ mod tests {
         convert::Infallible,
         sync::{
             atomic::{AtomicUsize, Ordering},
-            Arc,
+            Arc, Mutex,
         },
     };
 
@@ -319,6 +321,39 @@ mod tests {
 
         assert!(response.is_ok());
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn test_storage_error_stops_the_handler() {
+        #[derive(Clone)]
+        struct FailingStorage;
+
+        impl Storage for FailingStorage {
+            type Error = std::io::Error;
+
+            fn check(
+                &self,
+                _: i64,
+                _: IdPair,
+                _: Duration,
+            ) -> impl Future<Output = Result<Option<ThrottledInfo>, Self::Error>> + Send
+            {
+                std::future::ready(Err(std::io::Error::other("storage unavailable")))
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler = counting_service(Arc::clone(&calls));
+        let mut middleware = Throttling::new(Duration::from_secs(5)).storage(FailingStorage);
+        let result = middleware
+            .call(request(1, 1), wrap_to_next(handler, [].into()))
+            .await;
+
+        let Err(crate::errors::EventErrorKind::Middleware(err)) = result else {
+            panic!("expected a middleware error");
+        };
+        assert!(err.downcast_ref::<std::io::Error>().is_some());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

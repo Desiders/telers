@@ -64,7 +64,9 @@
 //!
 //! | Feature | Enables |
 //! | --- | --- |
-//! | `memory-storage`, `redis-storage` | [FSM storage](fsm::storage) in memory or Redis. `storages` enables both. |
+//! | `memory-storage` | In-memory [FSM storage](fsm::storage) |
+//! | `redis-storage` | Redis for [FSM storage](fsm::storage) and shared [rate limits](middlewares::inner::throttling) |
+//! | `storages` | Both storage backends |
 //! | `signal`, `default-signal` | A shutdown future, or automatic signal handling respectively |
 //! | `full` | `storages` and `default-signal` |
 //! | `webhooks-axum` | [Axum webhook](https://github.com/Desiders/telers/tree/dev-1.x/examples/axum_webhook) support |

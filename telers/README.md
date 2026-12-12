@@ -97,6 +97,7 @@ state in memory, run `cargo add telers --features memory-storage`.
 | To use | Enable |
 | --- | --- |
 | Conversation state in memory or Redis | `memory-storage` or `redis-storage` |
+| [Rate limits][examples/throttling] shared across bot replicas | `redis-storage` |
 | Graceful shutdown on Ctrl+C while polling | `default-signal` |
 | Webhooks with Axum | `webhooks-axum` |
 | Telegram Mini App or login widget verification | `webapp-validation` |

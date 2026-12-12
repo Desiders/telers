@@ -45,10 +45,10 @@ pub enum Strategy {
 #[allow(clippy::struct_field_names)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IdPair {
-    chat_id: i64,
-    user_id: i64,
-    message_thread_id: Option<i64>,
-    business_connection_id: Option<String>,
+    pub chat_id: i64,
+    pub user_id: i64,
+    pub message_thread_id: Option<i64>,
+    pub business_connection_id: Option<String>,
 }
 
 impl Strategy {
