@@ -6,165 +6,102 @@
 [![crates.io](https://shieldcn.dev/crates/telers.svg?variant=branded&size=xs)](https://crates.io/crates/telers)
 <a href="https://core.telegram.org/bots/api" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/dynamic/json.svg?url=https://raw.githubusercontent.com/Desiders/telers/refs/heads/dev-1.x/telers-codegen/schemas/api.json&query=$.version&variant=outline&size=xs&logo=ri:FaTelegramPlane&logoColor=24A1DE&label=Telegram&mode=dark"><img alt="Telegram Bot API" src="https://shieldcn.dev/badge/dynamic/json.svg?url=https://raw.githubusercontent.com/Desiders/telers/refs/heads/dev-1.x/telers-codegen/schemas/api.json&query=$.version&variant=outline&size=xs&mode=light&theme=zinc&logo=ri:FaTelegramPlane&logoColor=24A1DE&label=Telegram"></picture></a>
 
-### An asynchronous framework for Telegram Bot API written in Rust
+### An async framework for building Telegram bots in Rust
+
+[API reference][docs] · [Examples][examples] · [Telegram Bot API](https://core.telegram.org/bots/api)
 
 </div>
 
-</p>
-
-<b>Telers make it easy to create Telegram bots</b> in Rust.
-
-Before you start, make sure that you have a basic understanding of the [Telegram Bot API](https://core.telegram.org/bots/api), because types and methods in the library have the same fields and types as in the documentation.
-
-More information about this crate can be found in the [crate documentation][docs].
-
-## Highlights
- - **Asynchronous**. Built on top of [Tokio](https://tokio.rs/), a powerful asynchronous runtime.
- - **Easy to use**. Provides a simple and intuitive API for creating bots.
- - **Based on** [aiogram](https://github.com/aiogram/aiogram/). Inspired by the framework written in Python and tries to provide a similar functionality.
- - **Routers**, **Middlewares**, **Filters** and **Handlers**. Provides a powerful system of routers, middlewares, filters and handlers to make your code more readable and maintainable, and simplify the creation of bots.
- - **Extractors**. Have similar system of extractors as in [axum](https://docs.rs/axum/latest/axum/extract/) and [actix](https://actix.rs/docs/extractors/).
- - **Smart filters**. Typed paths into an incoming update with attached checks.
+Use `Bot` to send notifications or build an interactive bot on [Tokio](https://tokio.rs/).
+Inspired by [aiogram](https://github.com/aiogram/aiogram/), telers uses routers
+and filters to decide which handler receives an update. Each handler declares
+the data it needs through its arguments, from a message to a database pool.
 
 ## Getting started
 
-```shell
+Start with stable Rust. The `telers` crate requires Rust 1.88 or later.
+
+```sh
+cargo new hello_bot
+cd hello_bot
 cargo add telers
+cargo add tokio --features macros,rt
 ```
 
-`telers` is published as a pre-release, so `cargo add` is the reliable way to pick up the current version. Written by hand, the requirement has to carry the pre-release tag:
+Replace `src/main.rs` with the following code. The `CommandStart` filter sends
+only `/start` commands to `greet`.
 
-```toml
-[dependencies]
-telers = "1.0.0-beta.11"
-tokio = { version = "1", features = ["macros", "rt"] }
-```
+```rust
+use telers::{filters::CommandStart, prelude::*};
 
-Requires Rust 1.88 or newer.
-
-To enable logging, you may also want to add `tracing` and `tracing-subscriber`.
-
-Create a bot with [@BotFather](https://t.me/BotFather) to get a token, then put it in the `BOT_TOKEN` environment variable and run the following echo bot:
-
-```rust,no_run
-use telers::prelude::*;
-
-async fn echo_handler(bot: Bot, message: Message) -> HandlerResult<()> {
-    bot.send(message.copy_to(message.chat().id()))
-        .await?;
+async fn greet(bot: Bot, message: Message) -> HandlerResult<()> {
+    bot.send(message.reply("Hello!")).await?;
     Ok(())
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    tracing_subscriber::fmt().init();
-
     let bot = Bot::from_env();
+    let router = Router::new("main").on_message(|observer| {
+        observer.register(Handler::new(greet).filter(CommandStart::default()))
+    });
 
-    let router =
-        Router::new("main").on_message(|observer| observer.register(Handler::new(echo_handler)));
-
-    let dispatcher = Dispatcher::from_router(bot, router);
-
-    match dispatcher.run_polling().await {
-        Ok(()) => tracing::info!("Bot stopped"),
-        Err(err) => tracing::error!(error = %err, "Bot stopped"),
-    }
+    Dispatcher::from_router(bot, router)
+        .run_polling()
+        .await
+        .expect("Polling failed");
 }
 ```
 
-For more, check out the [crate documentation][docs] and the [examples below][examples].
-
-## Application data
-
-Use extensions to pass configuration, database pools and other dependencies to handlers. Register a value with `.extension(...)`, then extract it by type with `Extension<T>`:
-
-```rust
-use telers::prelude::*;
-
-#[derive(Clone)]
-struct Config {
-    welcome_text: &'static str,
-}
-
-async fn welcome(
-    bot: Bot,
-    message: Message,
-    Extension(config): Extension<Config>,
-) -> HandlerResult<()> {
-    bot.send(message.answer(config.welcome_text)).await?;
-    Ok(())
-}
-
-fn dispatcher(bot: Bot) -> Dispatcher {
-    let router =
-        Router::new("main").on_message(|observer| observer.register(Handler::new(welcome)));
-
-    Dispatcher::builder()
-        .main_router(router.configure_default())
-        .bot(bot)
-        .extension(Config {
-            welcome_text: "Hello!",
-        })
-        .build()
-}
-```
-
-Values must implement `Clone + Send + Sync + 'static`. Middlewares can add data for an update with `request.extensions.insert(value)`. See [the extensions example][examples/extensions] for middleware and filter usage.
+Create a bot with [@BotFather](https://t.me/BotFather) and set the `BOT_TOKEN`
+environment variable to its token. Start the bot with `cargo run`, then send
+it `/start` in Telegram. It should reply with **Hello!**
 
 ## Message and callback shortcuts
 
-The prelude imports helper traits that fill method fields from messages and callback queries. The shortcuts return the existing method builders, so optional fields can be chained as usual:
+The [prelude][api/prelude] brings these shortcuts into scope.
+`message.reply("Hello!")` builds a reply to the incoming message.
+Use `message.answer("Hello!")` to send a new message in the same chat or
+`query.answer().text("Done")` to acknowledge a button click.
+Send the resulting request with `bot.send(request).await?`.
 
-```rust
-use telers::prelude::*;
+## Application data
 
-async fn on_message(bot: Bot, message: Message) -> HandlerResult<()> {
-    bot.send(message.answer("Hello!")).await?;
-    bot.send(message.reply("This is a reply.").disable_notification(true))
-        .await?;
-    Ok(())
-}
-
-async fn on_callback_query(bot: Bot, query: CallbackQuery) -> HandlerResult<()> {
-    bot.send(query.answer().text("Done")).await?;
-    Ok(())
-}
-```
+Register shared configuration or a database pool with `.extension(value)` on the dispatcher builder.
+A handler can then take `Extension<T>` to [read it by type][api/extensions].
+Use [context][api/context] for named values that middleware passes to a handler.
 
 ## Examples
- - [Echo bot][examples/echo_bot]. This example shows how to create an echo bot.
- - [Extensions][examples/extensions]. Pass application dependencies and request data to handlers by type.
- - [Context][examples/context]. Pass named values through the routing chain.
- - [Extractor][examples/extractor]. This example shows how to use extractor to extract data.
- - [Text formatting][examples/text_formatting]. This example shows how to format text.
- - [Text rendering][examples/text_rendering]. This example shows how to render a message's text and entities back to HTML or MarkdownV2.
- - [Smart filter][examples/smart_filter]. This example show how to use smart filter.
- - [Text case filters][examples/text_case_filters]. This example shows how to create text case filters.
- - [Stats updates middleware][examples/stats_incoming_updates_middleware]. This example shows how to create a middleware that count incoming updates.
- - [Throttling][examples/throttling]. This example shows how to limit how often a single user may trigger a handler.
- - [Input file][examples/input_file]. This example shows how to send files by the bot.
- - [Download file][examples/download_file]. This example shows how to download files sent to the bot.
- - [Ephemeral messages][examples/ephemeral_messages]. This example shows how to send, edit and delete ephemeral messages.
- - [Random sticker][examples/random_sticker]. This example shows how to reply with a random sticker from a sticker set.
- - [Serialize][examples/serialize]. This example shows how to serialize an update back into JSON.
- - [Skip updates][examples/skip_updates]. This example shows how to drop the updates that piled up before the bot started.
- - [Callback data][examples/callback_data]. This example shows how to pack structured data into inline keyboard buttons and unpack it in handlers.
- - [Widgets][examples/widgets]. This example shows how to send an HTML widget in a message.
- - [Commands][examples/commands]. This example shows how to declare commands with the `Command` derive, publish them to BotFather and parse their arguments.
- - [Finite state machine][examples/fsm]. This example shows how to use a finite state machine (conversation).
- - [Dialogs][examples/dialogs_mega]. This example shows how to build a multi-step dialog with `telers-dialog`.
- - [Business connection][examples/business_connection]. This example shows how to handle `business_connection` and `business_message` updates.
- - [Guest messages][examples/guest_messages]. This example shows how to receive guest messages and reply to guest queries.
- - [FSM and business connection][examples/fsm_and_business_connection]. This example shows how to keep a separate state machine per business connection.
- - [Error handling][examples/error_handling]. This example shows how to handle errors of handlers, filters and middlewares in one place.
- - [Router tree][examples/router_tree]. This example shows how to create a router tree.
- - [Bot http client][examples/bot_http_client]. This example shows how to set a custom bot HTTP client.
- - [Axum and echo bot][examples/axum_and_echo_bot]. This example shows how to create an echo bot and run it concurrently with polling `axum` server.
- - [Axum webhook][examples/axum_webhook]. This example shows how to setup webhooks for a bot using `axum` server.
- - [Managed bot][examples/managed_bot]. This example shows how to create a managed bot that echoes messages and handles managed bot creation events by spawning separate dispatchers with a shared shutdown signal.
 
-You may consider checking out [this directory][examples] for more examples.
+From the repository root, set `BOT_TOKEN` and run `cargo run -p echo_bot`.
+See each example's README for its setup instructions.
+
+| Task | API reference | Examples |
+| --- | --- | --- |
+| Route messages | [Router][api/router] · [Filters][api/filters] | [Echo bot][examples/echo_bot] · [Nested routers][examples/router_tree] · [Smart filters][examples/smart_filter] · [Custom filters][examples/text_case_filters] |
+| Parse commands and button clicks | [Commands][api/command] · [Callback data][api/callback_data] | [Typed arguments][examples/commands] · [Inline buttons][examples/callback_data] |
+| Pass data to handlers | [Extractors][api/extractor] | [Handler arguments][examples/extractor] · [Shared configuration][examples/extensions] · [Named values][examples/context] |
+| Build forms and menus | [Conversation state][api/fsm] | [Multi-step form][examples/fsm] · [`telers-dialog` widgets][examples/dialogs_mega] |
+| Format and send messages | [Text formatting][api/text] · [Methods][api/methods] | [Compose text][examples/text_formatting] · [Recover formatting][examples/text_rendering] · [HTML widgets][examples/widgets] · [Ephemeral messages][examples/ephemeral_messages] |
+| Work with files | [Client][api/client] | [Upload][examples/input_file] · [Download][examples/download_file] · [Random sticker][examples/random_sticker] |
+| Inspect updates and handle errors | [Middleware][api/middlewares] · [Errors][api/errors] | [Count updates][examples/stats_incoming_updates_middleware] · [Updates as JSON][examples/serialize] · [Rate limits][examples/throttling] · [Error handling][examples/error_handling] |
+| Handle business and guest messages | [Types][api/types] | [Business accounts][examples/business_connection] · [State per connection][examples/fsm_and_business_connection] · [Guest messages][examples/guest_messages] |
+| Receive updates | [Dispatcher][api/dispatcher] · [Webhooks][api/webhooks] | [Skip pending updates][examples/skip_updates] · [Polling alongside Axum][examples/axum_and_echo_bot] · [Axum webhook][examples/axum_webhook] |
+| Configure bots | [Bot][api/bot] | [Managed bots][examples/managed_bot] · [Custom HTTP client skeleton][examples/bot_http_client] |
+
+## Cargo features
+
+The quick start uses the defaults, `serde` and `default-tls`. To keep conversation
+state in memory, run `cargo add telers --features memory-storage`.
+
+| To use | Enable |
+| --- | --- |
+| Conversation state in memory or Redis | `memory-storage` or `redis-storage` |
+| Graceful shutdown on Ctrl+C while polling | `default-signal` |
+| Webhooks with Axum | `webhooks-axum` |
+| Telegram Mini App or login widget verification | `webapp-validation` |
+
+`full` enables both storage backends and `default-signal`. Enable webhooks and verification separately.
 
 ## Projects using telers
 
@@ -180,10 +117,26 @@ Found a project that uses `telers`? Open a pull request and add it here.
 - 🇷🇺 [@telers_ru](https://t.me/telers_ru)
 
 ## License
-This project is licensed under either of the following licenses, at your option:
- - [Apache License, Version 2.0][licence_apache]
- - [MIT License][licence_mit]
+Choose either the [Apache License, Version 2.0][licence_apache] or the [MIT License][licence_mit].
 
+[api/prelude]: https://docs.rs/telers/latest/telers/prelude/
+[api/bot]: https://docs.rs/telers/latest/telers/client/bot/struct.Bot.html
+[api/router]: https://docs.rs/telers/latest/telers/router/
+[api/filters]: https://docs.rs/telers/latest/telers/filters/
+[api/command]: https://docs.rs/telers/latest/telers/command/
+[api/callback_data]: https://docs.rs/telers/latest/telers/callback_data/
+[api/extractor]: https://docs.rs/telers/latest/telers/extractor/
+[api/extensions]: https://docs.rs/telers/latest/telers/extensions/
+[api/context]: https://docs.rs/telers/latest/telers/context/
+[api/fsm]: https://docs.rs/telers/latest/telers/fsm/
+[api/text]: https://docs.rs/telers/latest/telers/utils/text/
+[api/methods]: https://docs.rs/telers/latest/telers/methods/
+[api/client]: https://docs.rs/telers/latest/telers/client/
+[api/middlewares]: https://docs.rs/telers/latest/telers/middlewares/
+[api/errors]: https://docs.rs/telers/latest/telers/errors/
+[api/types]: https://docs.rs/telers/latest/telers/types/
+[api/dispatcher]: https://docs.rs/telers/latest/telers/dispatcher/
+[api/webhooks]: https://docs.rs/telers/latest/telers/webhooks/
 [examples]: https://github.com/Desiders/telers/tree/dev-1.x/examples
 [examples/axum_and_echo_bot]: https://github.com/Desiders/telers/tree/dev-1.x/examples/axum_and_echo_bot
 [examples/axum_webhook]: https://github.com/Desiders/telers/tree/dev-1.x/examples/axum_webhook
