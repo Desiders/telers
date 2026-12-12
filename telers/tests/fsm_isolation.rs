@@ -15,7 +15,11 @@ use telers::{
     Bot, Context, Dispatcher, FSMContext, Router,
 };
 
-use std::{future::pending, io, sync::Arc};
+use std::{
+    future::{pending, ready, Future},
+    io,
+    sync::Arc,
+};
 use tokio::sync::Notify;
 use tokio_test::{assert_pending, assert_ready, task::spawn};
 
@@ -174,8 +178,8 @@ impl EventIsolation for Unavailable {
     type Error = Self;
     type Guard = ();
 
-    async fn lock(&self, _: &StorageKey) -> Result<Self::Guard, Self::Error> {
-        Err(Self)
+    fn lock(&self, _: &StorageKey) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        ready(Err(Self))
     }
 }
 
