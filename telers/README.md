@@ -83,7 +83,7 @@ See each example's README for its setup instructions.
 | Pass data to handlers | [Extractors][api/extractor] | [Handler arguments][examples/extractor] · [Shared configuration][examples/extensions] · [Named values][examples/context] |
 | Build forms and menus | [Conversation state][api/fsm] | [Multi-step form][examples/fsm] · [`telers-dialog` widgets][examples/dialogs_mega] |
 | Format and send messages | [Text formatting][api/text] · [Methods][api/methods] | [Compose text][examples/text_formatting] · [Recover formatting][examples/text_rendering] · [HTML widgets][examples/widgets] · [Ephemeral messages][examples/ephemeral_messages] |
-| Work with files | [Client][api/client] | [Upload][examples/input_file] · [Download][examples/download_file] · [Random sticker][examples/random_sticker] |
+| Work with files | [Client][api/client] | [Upload][examples/input_file] · [Download][examples/download_file] · [Receive albums][examples/media_group] · [Random sticker][examples/random_sticker] |
 | Inspect updates and handle errors | [Middleware][api/middlewares] · [Errors][api/errors] | [Count updates][examples/stats_incoming_updates_middleware] · [Updates as JSON][examples/serialize] · [Rate limits][examples/throttling] · [Error handling][examples/error_handling] |
 | Handle business and guest messages | [Types][api/types] | [Business accounts][examples/business_connection] · [State per connection][examples/fsm_and_business_connection] · [Guest messages][examples/guest_messages] |
 | Receive updates | [Dispatcher][api/dispatcher] · [Webhooks][api/webhooks] | [Skip pending updates][examples/skip_updates] · [Polling alongside Axum][examples/axum_and_echo_bot] · [Axum webhook][examples/axum_webhook] |
@@ -146,6 +146,7 @@ Choose either the [Apache License, Version 2.0][licence_apache] or the [MIT Lice
 [examples/error_handling]: https://github.com/Desiders/telers/tree/dev-1.x/examples/error_handling
 [examples/input_file]: https://github.com/Desiders/telers/tree/dev-1.x/examples/input_file
 [examples/download_file]: https://github.com/Desiders/telers/tree/dev-1.x/examples/download_file
+[examples/media_group]: https://github.com/Desiders/telers/tree/dev-1.x/examples/media_group
 [examples/callback_data]: https://github.com/Desiders/telers/tree/dev-1.x/examples/callback_data
 [examples/widgets]: https://github.com/Desiders/telers/tree/dev-1.x/examples/widgets
 [examples/stats_incoming_updates_middleware]: https://github.com/Desiders/telers/tree/dev-1.x/examples/stats_incoming_updates_middleware
