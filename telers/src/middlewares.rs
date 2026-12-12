@@ -15,8 +15,8 @@
 //!
 //! [`Router::configure_default`](crate::Router::configure_default) installs
 //! [`outer::UserContext`] and [`inner::Logging`]. Add [`outer::FSMContext`]
-//! for [conversations](crate::fsm), [`inner::Throttling`] for rate limits or
-//! [`inner::CallbackAnswer`] to acknowledge button clicks.
+//! for [conversations](crate::fsm), [`outer::MediaGroup`] for incoming albums,
+//! [`inner::Throttling`] for rate limits or [`inner::CallbackAnswer`] to acknowledge button clicks.
 //!
 //! ```rust
 //! use telers::{middlewares::inner::CallbackAnswer, prelude::*};

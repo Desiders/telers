@@ -19,6 +19,7 @@
 pub mod base;
 pub mod fsm_context;
 pub mod manager;
+pub mod media_group;
 pub mod user_context;
 
 pub(crate) use base::{
@@ -28,4 +29,5 @@ pub(crate) use base::{
 pub use base::{Middleware, MiddlewareResponse, MiddlewareResult, Next};
 pub use fsm_context::FSMContext;
 pub use manager::Manager;
+pub use media_group::{Album, MediaGroup};
 pub use user_context::UserContext;

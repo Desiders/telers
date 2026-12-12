@@ -1,4 +1,4 @@
-//! Builder for media groups (albums).
+//! Build outgoing albums. To receive albums, use [`MediaGroup`](crate::middlewares::outer::MediaGroup).
 
 use crate::{
     methods::SendMediaGroup,
