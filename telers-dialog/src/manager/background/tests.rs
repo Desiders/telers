@@ -9,18 +9,18 @@ use telers::{
     types::{CallbackQuery, ChatPrivate, Message, MessageText},
 };
 
-use super::{
-    tests::{
-        manager_for_event, message_event, prime_last_message, registry_with, test_bot, test_fsm,
-        test_user,
-    },
-    DialogControl,
-};
 use crate::{
     dialog,
     entities::{
-        ChatEvent, Context, DataGetter, DataMap, LaunchMode, RenderContext, ShowMode, StartMode,
+        ChatEvent, Context, DataMap, LaunchMode, RenderContext, ShowMode, StartMode,
         DEFAULT_STACK_ID,
+    },
+    manager::{
+        tests::{
+            manager_for_event, message_event, prime_last_message, registry_with, test_bot,
+            test_fsm, test_user,
+        },
+        DialogControl,
     },
     message_manager::tests::{mock_bot, requests},
     widgets::{
@@ -709,13 +709,13 @@ async fn manager_no_update_overrides_window_send_and_skips_getters_and_media_cac
         ],
     )
     .show_mode(ShowMode::Send)
-    .getter(DataGetter::new(move |_render: RenderContext| {
+    .getter(move |_render: RenderContext| {
         let calls = calls.clone();
         async move {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(DataMap::new())
         }
-    }))])])
+    })])])
     .with_media_id_storage(cache.clone());
     let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
 
@@ -749,13 +749,13 @@ async fn window_no_update_can_render_getters_but_cannot_touch_media_cache() {
         ],
     )
     .show_mode(ShowMode::NoUpdate)
-    .getter(DataGetter::new(move |_render: RenderContext| {
+    .getter(move |_render: RenderContext| {
         let calls = calls.clone();
         async move {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(DataMap::new())
         }
-    }))])])
+    })])])
     .with_media_id_storage(cache.clone());
     let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
     manager

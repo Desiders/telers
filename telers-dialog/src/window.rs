@@ -1,7 +1,8 @@
 #[cfg(test)]
 use crate::entities::{ChatEvent, EventContext};
 use crate::{
-    entities::{Context, DataGetter, NewMessage, RenderContext, ResultContext, ShowMode},
+    entities::{Context, DataGetter, DataMap, NewMessage, RenderContext, ResultContext, ShowMode},
+    errors::DialogError,
     future::BoxFuture,
     widgets::{
         ensure_widgets, ButtonAction, ClickContext, Input, Keyboard, LinkPreviewWidget, Media,
@@ -19,10 +20,7 @@ type WindowResultHandler =
 #[async_trait]
 pub trait Window: Send + Sync {
     fn get_state(&self) -> &str;
-    async fn load_data(
-        &self,
-        render_ctx: &RenderContext,
-    ) -> Result<RenderContext, crate::DialogError> {
+    async fn load_data(&self, render_ctx: &RenderContext) -> Result<RenderContext, DialogError> {
         Ok(render_ctx.clone())
     }
     async fn render(&self, render_ctx: &RenderContext) -> NewMessage;
@@ -157,8 +155,16 @@ impl WindowImpl {
 
     /// Add a data provider, evaluated after dialog getters in registration order.
     #[must_use]
-    pub fn getter(mut self, getter: DataGetter) -> Self {
-        self.getters.push(getter);
+    pub fn getter<F>(mut self, getter: F) -> Self
+    where
+        F: AsyncFn(RenderContext) -> Result<DataMap, DialogError>
+            + AsyncFn1<RenderContext, Output = Result<DataMap, DialogError>>
+            + Send
+            + Sync
+            + 'static,
+        <F as AsyncFn1<RenderContext>>::OutputFuture: Send + 'static,
+    {
+        self.getters.push(DataGetter::new(getter));
         self
     }
 
@@ -219,15 +225,8 @@ impl Window for WindowImpl {
         &self.state
     }
 
-    async fn load_data(
-        &self,
-        render_ctx: &RenderContext,
-    ) -> Result<RenderContext, crate::DialogError> {
-        let mut context = render_ctx.clone();
-        for getter in &self.getters {
-            context = getter.load(&context).await?;
-        }
-        Ok(context)
+    async fn load_data(&self, render_ctx: &RenderContext) -> Result<RenderContext, DialogError> {
+        DataGetter::load_all(&self.getters, render_ctx).await
     }
 
     async fn render(&self, render_ctx: &RenderContext) -> NewMessage {
@@ -320,7 +319,7 @@ mod tests {
 
     #[tokio::test]
     async fn getters_merge_in_order_without_persisting_derived_data() {
-        use crate::entities::{base_data, DataGetter};
+        use crate::entities::base_data;
         use telers::serialization::json;
         let mut context = Context::new("", "state", json!({"seed": 5}));
         context.dialog_data.insert("name".into(), json!("original"));
@@ -332,20 +331,20 @@ mod tests {
         let render = RenderContext::new(&context, &base_data(&context), &event, &event_context)
             .with_runtime_context(&runtime);
         let window = window("state", [text("{name}")])
-            .getter(DataGetter::new(|render: RenderContext| async move {
+            .getter(|render: RenderContext| async move {
                 assert_eq!(render.data["start_data"]["seed"], 5);
                 assert_eq!(render.data["widget_data"]["choice"], "pear");
                 Ok(DataMap::from([(
                     "name".into(),
                     json!(render.runtime_data::<String>("prefix").unwrap()),
                 )]))
-            }))
-            .getter(DataGetter::new(|render: RenderContext| async move {
+            })
+            .getter(|render: RenderContext| async move {
                 Ok(DataMap::from([(
                     "name".into(),
                     json!(format!("{} world", render.data["name"].as_str().unwrap())),
                 )]))
-            }));
+            });
         let loaded = window.load_data(&render).await.expect("getters");
         assert_eq!(loaded.data["name"], "Hello world");
         assert_eq!(context.dialog_data["name"], "original");
@@ -354,18 +353,14 @@ mod tests {
 
     #[tokio::test]
     async fn getter_failure_stops_the_pipeline() {
-        use crate::entities::{base_data, DataGetter};
+        use crate::entities::base_data;
         let context = Context::new("", "state", Value::default());
         let event = ChatEvent::Message(test_message("input"));
         let event_context = EventContext::new(Bot::<Reqwest>::default(), event.clone());
         let render = RenderContext::new(&context, &base_data(&context), &event, &event_context);
         let window = window("state", [text("Text")])
-            .getter(DataGetter::new(|_: RenderContext| async {
-                Err(crate::DialogError::NoContext)
-            }))
-            .getter(DataGetter::new(|_: RenderContext| async {
-                panic!("must not run after failure")
-            }));
+            .getter(|_: RenderContext| async { Err(crate::DialogError::NoContext) })
+            .getter(|_: RenderContext| async { panic!("must not run after failure") });
         assert!(matches!(
             window.load_data(&render).await,
             Err(crate::DialogError::NoContext)
@@ -374,11 +369,7 @@ mod tests {
 
     #[tokio::test]
     async fn window_getter_failure_keeps_inherited_dialog_getter_data_ephemeral() {
-        use crate::{
-            dialog,
-            entities::{base_data, DataGetter},
-            Dialog,
-        };
+        use crate::{dialog, entities::base_data, Dialog};
         use telers::serialization::json;
 
         let mut context = Context::new("", "state", json!({"seed": 7}));
@@ -389,7 +380,7 @@ mod tests {
         let event_context = EventContext::new(Bot::<Reqwest>::default(), event.clone());
         let render = RenderContext::new(&context, &base_data(&context), &event, &event_context);
         let dialog = dialog([window("state", [text("Text")])
-            .getter(DataGetter::new(|render: RenderContext| async move {
+            .getter(|render: RenderContext| async move {
                 assert_eq!(render.data["value"].as_str(), Some("derived"));
                 assert_eq!(render.data["start_data"]["seed"], 7);
                 assert_eq!(
@@ -397,13 +388,13 @@ mod tests {
                     Some("persisted")
                 );
                 Err(crate::DialogError::NoContext)
-            }))
-            .getter(DataGetter::new(|_: RenderContext| async {
+            })
+            .getter(|_: RenderContext| async {
                 panic!("must not run after window getter fails")
-            }))])
-        .getter(DataGetter::new(|_: RenderContext| async {
+            })])
+        .getter(|_: RenderContext| async {
             Ok(DataMap::from([("value".into(), json!("derived"))]))
-        }));
+        });
         assert!(matches!(
             dialog.load_data("state", &render).await,
             Err(crate::DialogError::NoContext)

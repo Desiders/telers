@@ -8,12 +8,7 @@ use crate::{
     registry::DialogRegistry,
     widgets::{media::MediaId, ButtonAction, ClickContext},
 };
-use async_trait::async_trait;
-use std::{
-    collections::BTreeMap,
-    mem,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::{collections::BTreeMap, mem};
 use telers::{
     client::Session,
     enums::ReplyMarkupType,
@@ -28,172 +23,11 @@ use tracing::{debug, error, trace, warn};
 const STORAGE_KEY: &str = "td_storage";
 
 mod background;
-#[cfg(test)]
-mod background_tests;
+mod control;
+
 pub use background::BackgroundManager;
-
-/// Storage-independent manager access for async dialog hooks.
-///
-/// Navigation and updates use the same manager and bot as the current event.
-/// This borrowed interface cannot outlive event processing.
-#[async_trait]
-pub trait DialogControl: Send + Sync {
-    fn event(&self) -> &ChatEvent;
-    fn runtime_context(&self) -> &telers::Context;
-
-    /// # Errors
-    /// Returns storage errors.
-    async fn has_context(&self) -> Result<bool, DialogError>;
-
-    /// # Errors
-    /// Returns storage errors or [`DialogError::NoContext`].
-    async fn current_context(&self) -> Result<Context, DialogError>;
-
-    /// # Errors
-    /// Returns storage errors or [`DialogError::NoContext`].
-    async fn set_dialog_data(&self, data: DataMap) -> Result<(), DialogError>;
-
-    /// # Errors
-    /// Returns storage errors or [`DialogError::NoContext`].
-    async fn set_widget_data(&self, data: DataMap) -> Result<(), DialogError>;
-
-    /// # Errors
-    /// Returns storage errors or [`DialogError::NoContext`].
-    async fn extend_dialog_data(&self, data: DataMap) -> Result<(), DialogError>;
-
-    /// # Errors
-    /// Returns storage errors or [`DialogError::NoContext`].
-    async fn extend_widget_data(&self, data: DataMap) -> Result<(), DialogError>;
-
-    /// # Errors
-    /// Returns storage errors or [`DialogError::NoContext`].
-    async fn set_dialog_value(&self, key: &str, value: Data) -> Result<(), DialogError> {
-        self.extend_dialog_data([(key.to_owned(), value)].into_iter().collect())
-            .await
-    }
-
-    /// # Errors
-    /// Returns storage errors or [`DialogError::NoContext`].
-    async fn set_widget_value(&self, key: &str, value: Data) -> Result<(), DialogError> {
-        self.extend_widget_data([(key.to_owned(), value)].into_iter().collect())
-            .await
-    }
-
-    /// # Errors
-    /// Returns storage, state-transition, or missing-context errors.
-    async fn switch_to(&self, state: &str) -> Result<(), DialogError>;
-
-    /// # Errors
-    /// Returns storage, state-transition, or missing-context errors.
-    async fn next(&self) -> Result<(), DialogError>;
-
-    /// # Errors
-    /// Returns storage, state-transition, or missing-context errors.
-    async fn back(&self) -> Result<(), DialogError>;
-
-    /// # Errors
-    /// Returns storage, lifecycle-hook, access, or rendering errors.
-    async fn start(&self, state: &str, data: Data, mode: StartMode)
-        -> Result<Context, DialogError>;
-
-    /// # Errors
-    /// Returns storage, lifecycle-hook, or rendering errors.
-    async fn done(&self, result: Option<Data>) -> Result<Option<Context>, DialogError>;
-
-    /// # Errors
-    /// Returns storage, access, or rendering errors.
-    async fn show(&self, show_mode: Option<ShowMode>) -> Result<Option<i64>, DialogError>;
-}
-
-struct DialogRuntime<'a, S: Storage, Client: Session> {
-    manager: &'a DialogManager<S>,
-    bot: &'a Bot<Client>,
-    shown: AtomicBool,
-}
-
-impl<'a, S: Storage, Client: Session> DialogRuntime<'a, S, Client> {
-    fn new(manager: &'a DialogManager<S>, bot: &'a Bot<Client>) -> Self {
-        Self {
-            manager,
-            bot,
-            shown: AtomicBool::new(false),
-        }
-    }
-
-    fn was_shown(&self) -> bool {
-        self.shown.load(Ordering::Relaxed)
-    }
-}
-
-#[async_trait]
-impl<S: Storage + Send + Sync, Client: Session> DialogControl for DialogRuntime<'_, S, Client> {
-    fn event(&self) -> &ChatEvent {
-        self.manager.event()
-    }
-
-    fn runtime_context(&self) -> &telers::Context {
-        &self.manager.context
-    }
-
-    async fn has_context(&self) -> Result<bool, DialogError> {
-        self.manager.has_context().await
-    }
-
-    async fn current_context(&self) -> Result<Context, DialogError> {
-        self.manager.current_context().await
-    }
-
-    async fn set_dialog_data(&self, data: DataMap) -> Result<(), DialogError> {
-        self.manager.set_dialog_data(data).await
-    }
-
-    async fn set_widget_data(&self, data: DataMap) -> Result<(), DialogError> {
-        self.manager.set_widget_data(data).await
-    }
-
-    async fn extend_dialog_data(&self, data: DataMap) -> Result<(), DialogError> {
-        self.manager.extend_dialog_data(data).await
-    }
-
-    async fn extend_widget_data(&self, data: DataMap) -> Result<(), DialogError> {
-        self.manager.extend_widget_data(data).await
-    }
-
-    async fn switch_to(&self, state: &str) -> Result<(), DialogError> {
-        self.manager.switch_to(state).await
-    }
-
-    async fn next(&self) -> Result<(), DialogError> {
-        self.manager.next().await
-    }
-
-    async fn back(&self) -> Result<(), DialogError> {
-        self.manager.back().await
-    }
-
-    async fn start(
-        &self,
-        state: &str,
-        data: Data,
-        mode: StartMode,
-    ) -> Result<Context, DialogError> {
-        let context = self.manager.start(self.bot, state, data, mode).await?;
-        self.shown.store(true, Ordering::Relaxed);
-        Ok(context)
-    }
-
-    async fn done(&self, result: Option<Data>) -> Result<Option<Context>, DialogError> {
-        let context = self.manager.done_inner(self.bot, None, result).await?;
-        self.shown.store(true, Ordering::Relaxed);
-        Ok(context)
-    }
-
-    async fn show(&self, show_mode: Option<ShowMode>) -> Result<Option<i64>, DialogError> {
-        let message_id = self.manager.show(self.bot, show_mode).await?;
-        self.shown.store(true, Ordering::Relaxed);
-        Ok(message_id)
-    }
-}
+pub use control::DialogControl;
+use control::DialogRuntime;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct DialogStorage {
@@ -1096,7 +930,7 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         }
         self.save_storage(storage).await?;
 
-        runtime.shown.store(false, Ordering::Relaxed);
+        runtime.reset_shown();
         let mut callback_outcome = ActionOutcome::default();
         if let (Some(parent_ctx), Some(closed_ctx)) = (parent_ctx.as_ref(), closed_ctx.as_ref()) {
             let parent_dialog = self.resolve_dialog(&parent_ctx.state)?;
@@ -1459,8 +1293,8 @@ mod tests {
         dialog,
         dialog::DialogImpl,
         entities::{
-            AccessSettings, ChatEvent, Context, DataGetter, DataMap, EventContext, LaunchMode,
-            RenderContext, ResultContext, ShowMode, Stack, StartMode, EVENT_CONTEXT_KEY,
+            AccessSettings, ChatEvent, Context, DataMap, EventContext, LaunchMode, RenderContext,
+            ResultContext, ShowMode, Stack, StartMode, EVENT_CONTEXT_KEY,
         },
         widgets::{
             fn_text, input, keyboard, text, Button, ButtonAction, InlineKeyboard, MessageInput,
@@ -1993,13 +1827,13 @@ mod tests {
             ],
         )
         .show_mode(ShowMode::NoUpdate)
-        .getter(DataGetter::new(move |_ctx: RenderContext| {
+        .getter(move |_ctx: RenderContext| {
             let calls = calls.clone();
             async move {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(DataMap::from([("allowed".to_owned(), json!(true))]))
             }
-        }))])]);
+        })])]);
         let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
         manager.set_show_mode(ShowMode::Auto);
         prime_last_message(&manager, 208).await;
@@ -2030,13 +1864,13 @@ mod tests {
         let registry = registry_with([dialog([
             window("parent", [text("Parent")]).show_mode(ShowMode::NoUpdate)
         ])
-        .getter(DataGetter::new(move |_ctx: RenderContext| {
+        .getter(move |_ctx: RenderContext| {
             let calls = calls.clone();
             async move {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(DataMap::new())
             }
-        }))]);
+        })]);
         let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
         manager.set_show_mode(ShowMode::Auto);
         prime_last_message(&manager, 209).await;

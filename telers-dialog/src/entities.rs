@@ -16,7 +16,7 @@ mod update_event;
 
 pub use access::{AccessSettings, DefaultAccessValidator, StackAccessValidator};
 pub use context::{generate_id, Context, Data, DataMap};
-pub use data::DataGetter;
+pub(crate) use data::DataGetter;
 pub use events::{
     chat_event_from_update, ChatEvent, EventContext, CHAT_EVENT_KEY, EVENT_BOT_KEY,
     EVENT_CONTEXT_KEY,

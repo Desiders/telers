@@ -1,5 +1,7 @@
 use crate::{
-    entities::{Context, Data, DataGetter, LaunchMode, NewMessage, RenderContext, ResultContext},
+    entities::{
+        Context, Data, DataGetter, DataMap, LaunchMode, NewMessage, RenderContext, ResultContext,
+    },
     errors::DialogError,
     future::BoxFuture,
     manager::DialogControl,
@@ -38,40 +40,26 @@ type ManagedResultHandler = dyn for<'a> Fn(
 fn run_hook<'a, F, C>(
     handler: &F,
     ctx: C,
-    manager: &'a (dyn DialogControl + 'a),
+    manager: &'a dyn DialogControl,
 ) -> BoxFuture<'a, Result<Option<ButtonAction>, DialogError>>
 where
-    F: for<'b> AsyncFn2<
-        C,
-        &'b (dyn DialogControl + 'b),
-        Output = Result<Option<ButtonAction>, DialogError>,
-    >,
-    for<'b> <F as AsyncFn2<C, &'b (dyn DialogControl + 'b)>>::OutputFuture: Send + 'b,
+    F: AsyncFn2<C, &'a dyn DialogControl, Output = Result<Option<ButtonAction>, DialogError>>,
+    F::OutputFuture: Send + 'a,
 {
-    let future: <F as AsyncFn2<C, &'a (dyn DialogControl + 'a)>>::OutputFuture =
-        handler(ctx, manager);
-    Box::pin(future)
+    Box::pin(handler(ctx, manager))
 }
 
 fn run_close_hook<'a, F>(
     handler: &F,
     ctx: Context,
     result: Option<Data>,
-    manager: &'a (dyn DialogControl + 'a),
+    manager: &'a dyn DialogControl,
 ) -> BoxFuture<'a, Result<(), DialogError>>
 where
-    F: for<'b> AsyncFn3<
-        Context,
-        Option<Data>,
-        &'b (dyn DialogControl + 'b),
-        Output = Result<(), DialogError>,
-    >,
-    for<'b> <F as AsyncFn3<Context, Option<Data>, &'b (dyn DialogControl + 'b)>>::OutputFuture:
-        Send + 'b,
+    F: AsyncFn3<Context, Option<Data>, &'a dyn DialogControl, Output = Result<(), DialogError>>,
+    F::OutputFuture: Send + 'a,
 {
-    let future: <F as AsyncFn3<Context, Option<Data>, &'a (dyn DialogControl + 'a)>>::OutputFuture =
-        handler(ctx, result, manager);
-    Box::pin(future)
+    Box::pin(handler(ctx, result, manager))
 }
 
 #[async_trait]
@@ -282,8 +270,16 @@ impl DialogImpl {
 
     /// Add a provider evaluated before window getters, in registration order.
     #[must_use]
-    pub fn getter(mut self, getter: DataGetter) -> Self {
-        self.getters.push(getter);
+    pub fn getter<F>(mut self, getter: F) -> Self
+    where
+        F: AsyncFn(RenderContext) -> Result<DataMap, DialogError>
+            + AsyncFn1<RenderContext, Output = Result<DataMap, DialogError>>
+            + Send
+            + Sync
+            + 'static,
+        <F as AsyncFn1<RenderContext>>::OutputFuture: Send + 'static,
+    {
+        self.getters.push(DataGetter::new(getter));
         self
     }
 
@@ -300,9 +296,8 @@ impl DialogImpl {
             + 'static,
         for<'a> <F as AsyncFn2<Context, &'a dyn DialogControl>>::OutputFuture: Send + 'a,
     {
-        let handler = Arc::new(handler);
         self.on_start = Some(Arc::new(move |ctx, manager| {
-            run_hook(handler.as_ref(), ctx, manager)
+            run_hook(&handler, ctx, manager)
         }));
         self
     }
@@ -322,9 +317,8 @@ impl DialogImpl {
         for<'a> <F as AsyncFn3<Context, Option<Data>, &'a dyn DialogControl>>::OutputFuture:
             Send + 'a,
     {
-        let handler = Arc::new(handler);
         self.on_close = Some(Arc::new(move |ctx, result, manager| {
-            run_close_hook(handler.as_ref(), ctx, result, manager)
+            run_close_hook(&handler, ctx, result, manager)
         }));
         self
     }
@@ -342,9 +336,8 @@ impl DialogImpl {
             + 'static,
         for<'a> <F as AsyncFn2<ResultContext, &'a dyn DialogControl>>::OutputFuture: Send + 'a,
     {
-        let handler = Arc::new(handler);
         self.on_managed_result = Some(Arc::new(move |ctx, manager| {
-            run_hook(handler.as_ref(), ctx, manager)
+            run_hook(&handler, ctx, manager)
         }));
         self
     }
@@ -395,10 +388,7 @@ impl Dialog for DialogImpl {
         state: &str,
         render_ctx: &RenderContext,
     ) -> Result<RenderContext, DialogError> {
-        let mut render_ctx = render_ctx.clone();
-        for getter in &self.getters {
-            render_ctx = getter.load(&render_ctx).await?;
-        }
+        let render_ctx = DataGetter::load_all(&self.getters, render_ctx).await?;
         match self.get_window(state) {
             Some(window) => window.load_data(&render_ctx).await,
             None => Err(DialogError::DialogNotFound),
@@ -497,7 +487,7 @@ impl Dialog for DialogImpl {
 mod tests {
     use super::{dialog, Dialog};
     use crate::{
-        entities::{Context, DataGetter, DataMap, LaunchMode, RenderContext},
+        entities::{Context, DataMap, LaunchMode, RenderContext},
         widgets::text,
         window,
     };
@@ -505,22 +495,23 @@ mod tests {
 
     #[tokio::test]
     async fn dialog_getters_chain_before_window_getters() {
-        let dialog = dialog([window("a", [text("A")]).getter(DataGetter::new(
-            |render: RenderContext| async move {
-                assert_eq!(render.data.get("source"), Some(&json!("second")));
-                Ok(DataMap::from([("source".into(), json!("window"))]))
-            },
-        ))])
-        .getter(DataGetter::new(|_render: RenderContext| async move {
-            Ok(DataMap::from([
-                ("source".into(), json!("first")),
-                ("first_only".into(), json!(true)),
-            ]))
-        }))
-        .getter(DataGetter::new(|render: RenderContext| async move {
-            assert_eq!(render.data.get("source"), Some(&json!("first")));
-            Ok(DataMap::from([("source".into(), json!("second"))]))
-        }));
+        let dialog =
+            dialog([
+                window("a", [text("A")]).getter(|render: RenderContext| async move {
+                    assert_eq!(render.data.get("source"), Some(&json!("second")));
+                    Ok(DataMap::from([("source".into(), json!("window"))]))
+                }),
+            ])
+            .getter(|_render: RenderContext| async move {
+                Ok(DataMap::from([
+                    ("source".into(), json!("first")),
+                    ("first_only".into(), json!(true)),
+                ]))
+            })
+            .getter(|render: RenderContext| async move {
+                assert_eq!(render.data.get("source"), Some(&json!("first")));
+                Ok(DataMap::from([("source".into(), json!("second"))]))
+            });
         let ctx = Context::new("", "a", Value::default());
         let loaded = RenderContext::with_test(&ctx, &DataMap::new(), |render| {
             Box::pin(async move { dialog.load_data("a", &render).await.unwrap() })

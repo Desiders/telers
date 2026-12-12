@@ -38,18 +38,21 @@ impl RenderContext {
         }
     }
 
+    #[inline]
     #[must_use]
     pub fn with_runtime_context(mut self, runtime_context: &telers::Context) -> Self {
         self.runtime_context = Arc::new(runtime_context.clone());
         self
     }
 
+    #[inline]
     #[must_use]
     pub fn with_data(mut self, data: DataMap) -> Self {
         self.data = Arc::new(data);
         self
     }
 
+    #[inline]
     #[must_use]
     pub fn runtime_data<T: 'static>(&self, key: &'static str) -> Option<&T> {
         self.runtime_context.get(key)

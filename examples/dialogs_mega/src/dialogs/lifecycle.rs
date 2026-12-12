@@ -1,7 +1,9 @@
+//! A child dialog returns the chosen color to its parent.
+
 use telers::serialization::{json, Value};
 use telers_dialog::{
     entities::Context,
-    widgets::{fn_text, keyboard, Button, ButtonAction, InlineKeyboard},
+    widgets::{format_text, keyboard, text, Button, ButtonAction, InlineKeyboard},
     window, Dialog, DialogControl, DialogError, ResultContext, StartMode,
 };
 
@@ -40,14 +42,17 @@ async fn close_color(
     Ok(())
 }
 
-fn choose_color_button() -> Button {
-    Button::start(
-        "choose",
-        "Choose color",
-        CHILD,
-        json!({"source": "lifecycle"}),
-        StartMode::Normal,
-    )
+fn color_keyboard() -> InlineKeyboard {
+    InlineKeyboard::builder()
+        .row([Button::start(
+            "choose",
+            "Choose color",
+            CHILD,
+            Value::default(),
+            StartMode::Normal,
+        )])
+        .row([main_menu_button()])
+        .build()
 }
 
 pub fn dialog() -> impl Dialog {
@@ -55,39 +60,15 @@ pub fn dialog() -> impl Dialog {
         window(
             STATE,
             [
-                fn_text(|data| {
-                    format!(
-                        "Color preference: {}",
-                        data.get("selection")
-                            .and_then(|value| value.as_str())
-                            .unwrap_or_default()
-                    )
-                }),
-                keyboard(
-                    InlineKeyboard::builder()
-                        .row([choose_color_button()])
-                        .row([main_menu_button()])
-                        .build(),
-                ),
+                format_text("Color preference: {selection}"),
+                keyboard(color_keyboard()),
             ],
         ),
         window(
             SUMMARY,
             [
-                fn_text(|data| {
-                    format!(
-                        "Your selection: {}",
-                        data.get("selection")
-                            .and_then(|value| value.as_str())
-                            .unwrap_or_default()
-                    )
-                }),
-                keyboard(
-                    InlineKeyboard::builder()
-                        .row([choose_color_button()])
-                        .row([main_menu_button()])
-                        .build(),
-                ),
+                format_text("Your selection: {selection}"),
+                keyboard(color_keyboard()),
             ],
         ),
     ])
@@ -99,20 +80,12 @@ pub fn child_dialog() -> impl Dialog {
     telers_dialog::dialog([window(
         CHILD,
         [
-            telers_dialog::widgets::text("Pick a color."),
+            text("Pick a color."),
             keyboard(
                 InlineKeyboard::builder()
                     .row([
-                        Button::action(
-                            "blue",
-                            "Blue",
-                            ButtonAction::done_with_result(json!("Blue")),
-                        ),
-                        Button::action(
-                            "green",
-                            "Green",
-                            ButtonAction::done_with_result(json!("Green")),
-                        ),
+                        Button::done_with_result("blue", "Blue", "Blue"),
+                        Button::done_with_result("green", "Green", "Green"),
                     ])
                     .row([Button::done("cancel", "Cancel")])
                     .build(),

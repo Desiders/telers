@@ -161,7 +161,7 @@ pub fn dialog() -> impl Dialog {
 
 Dialog `.on_start`, `.on_close`, and `.on_process_result_with_manager` handlers receive a borrowed `DialogControl`, so hooks can read or update the active context without depending on a storage or client type. Action-returning result hooks support declarative transitions.
 
-Dialog getters run before window getters. Use `.getter(DataGetter::new(...))` to compute fields for rendering and callback routing without saving them to the FSM. `FormatText` supports nested paths such as `{profile[name]}` and `{items[0].title}`, plus escaped braces.
+Dialog getters run before window getters. Pass an async function to [`.getter(...)`](../examples/dialogs_mega/src/dialogs/data_getters.rs) to compute fields for rendering and callbacks without saving them to the FSM. `FormatText` supports nested paths such as `{profile[name]}` and `{items[0].title}`, plus escaped braces.
 
 `EventContext` exposes `bot_id`. To access the bot with its original session type, use `ctx.runtime_data::<Bot<Client>>(EVENT_BOT_KEY)` in a widget.
 

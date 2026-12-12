@@ -1,8 +1,13 @@
+//! A background job updates a separate stack while the menu stays open.
+
+use std::time::Duration;
+
 use telers::{
     errors::HandlerError,
     event::telegram::HandlerResult,
     fsm::{MemoryEventIsolation, MemoryStorage},
-    serialization::json,
+    serialization::{json, Value},
+    types::Message,
     Bot, Extension,
 };
 use telers_dialog::{
@@ -56,21 +61,18 @@ pub fn dialog() -> impl Dialog {
 pub async fn run(
     bot: Bot,
     manager: DialogManager<MemoryStorage>,
+    message: Message,
     Extension(isolation): Extension<MemoryEventIsolation>,
 ) -> HandlerResult<()> {
     let manager = manager.for_stack("jobs");
-    let user_id = match manager.event() {
-        telers_dialog::entities::ChatEvent::Message(message) => message.from().map(|user| user.id),
-        _ => None,
-    };
     manager
         .start_with_access_settings(
             &bot,
             PROGRESS,
-            json!({}),
+            Value::default(),
             StartMode::Normal,
             Some(AccessSettings {
-                user_ids: user_id.into_iter().collect(),
+                user_ids: message.from().map(|user| user.id).into_iter().collect(),
                 custom: None,
             }),
         )
@@ -82,13 +84,13 @@ pub async fn run(
         .map_err(HandlerError::new)?;
     tokio::spawn(async move {
         for progress in [25, 50, 75, 100] {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
             match background
                 .update(DataMap::from([("progress".into(), json!(progress))]), None)
                 .await
             {
                 Ok(_) => {}
-                Err(telers_dialog::DialogError::NoContext) => break,
+                Err(DialogError::NoContext) => break,
                 Err(error) => {
                     tracing::error!(%error, "Background dialog update failed");
                     break;

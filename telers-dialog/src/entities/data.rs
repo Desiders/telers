@@ -10,13 +10,11 @@ type GetterHandler = dyn Fn(RenderContext) -> BoxFuture<'static, Result<DataMap,
     + Sync
     + 'static;
 
-/// Async render data provider; returned fields override earlier providers.
-#[derive(Clone)]
-pub struct DataGetter(Arc<GetterHandler>);
+pub(crate) struct DataGetter(Box<GetterHandler>);
 
 impl DataGetter {
     #[must_use]
-    pub fn new<F>(getter: F) -> Self
+    pub(crate) fn new<F>(getter: F) -> Self
     where
         F: AsyncFn(RenderContext) -> Result<DataMap, DialogError>
             + AsyncFn1<RenderContext, Output = Result<DataMap, DialogError>>
@@ -26,16 +24,22 @@ impl DataGetter {
         <F as AsyncFn1<RenderContext>>::OutputFuture: Send + 'static,
     {
         let getter = Arc::new(getter);
-        Self(Arc::new(move |context| {
+        Self(Box::new(move |context| {
             let getter = getter.clone();
             Box::pin(async move { getter(context).await })
         }))
     }
 
-    pub async fn load(&self, context: &RenderContext) -> Result<RenderContext, DialogError> {
-        let mut data = context.data.as_ref().clone();
-        data.extend((self.0)(context.clone()).await?);
-        Ok(context.clone().with_data(data))
+    pub(crate) async fn load_all(
+        getters: &[Self],
+        render_ctx: &RenderContext,
+    ) -> Result<RenderContext, DialogError> {
+        let mut context = render_ctx.clone();
+        for getter in getters {
+            let data = (getter.0)(context.clone()).await?;
+            Arc::make_mut(&mut context.data).extend(data);
+        }
+        Ok(context)
     }
 }
 
@@ -79,7 +83,7 @@ mod tests {
                 json!(context.runtime_data::<String>("prefix").unwrap()),
             )]))
         });
-        let loaded = getter.load(&context).await.unwrap();
+        let loaded = DataGetter::load_all(&[getter], &context).await.unwrap();
         assert_eq!(loaded.data["derived"].as_str(), Some("hello"));
         assert_eq!(loaded.data["inherited"].as_str(), Some("original"));
         assert!(!context.data.contains_key("derived"));
@@ -103,7 +107,7 @@ mod tests {
             Err(DialogError::NoContext)
         });
         assert!(matches!(
-            getter.load(&context).await,
+            DataGetter::load_all(&[getter], &context).await,
             Err(DialogError::NoContext),
         ));
         assert_eq!(context.data["inherited"].as_str(), Some("original"));
