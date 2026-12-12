@@ -15,11 +15,7 @@ use telers::{
     Bot, Context, Dispatcher, FSMContext, Router,
 };
 
-use std::{
-    future::{pending, ready, Future},
-    io,
-    sync::Arc,
-};
+use std::{future::pending, io, sync::Arc};
 use tokio::sync::Notify;
 use tokio_test::{assert_pending, assert_ready, task::spawn};
 
@@ -168,14 +164,18 @@ async fn error_routing_reacquires_the_lock_and_releases_it_on_cancellation() {
 #[derive(Clone)]
 struct Unavailable;
 
+impl From<Unavailable> for Error {
+    fn from(_: Unavailable) -> Self {
+        Self::new("lock unavailable", io::Error::other("offline"))
+    }
+}
+
 impl EventIsolation for Unavailable {
+    type Error = Self;
     type Guard = ();
 
-    fn lock(&self, _: &StorageKey) -> impl Future<Output = Result<(), Error>> + Send {
-        ready(Err(Error::new(
-            "lock unavailable",
-            io::Error::other("offline"),
-        )))
+    async fn lock(&self, _: &StorageKey) -> Result<Self::Guard, Self::Error> {
+        Err(Self)
     }
 }
 

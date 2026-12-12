@@ -204,7 +204,7 @@ where
 
         let guard = match self.isolation.lock(context.key()).await {
             Ok(guard) => guard,
-            Err(err) => return Err((middleware_error(err), request)),
+            Err(err) => return Err((middleware_error(err.into()), request)),
         };
         let active_lock = Arc::new(ActiveLock {
             isolation: self.isolation.clone(),
@@ -215,7 +215,10 @@ where
         let result = route(request, context, next).await;
         drop(active_lock);
 
-        match (result, self.isolation.unlock(guard).await) {
+        match (
+            result,
+            self.isolation.unlock(guard).await.map_err(Into::into),
+        ) {
             (Ok(response), Err(err)) => Err((middleware_error(err), response.request)),
             (Err(failure), Err(err)) => {
                 event!(Level::ERROR, error = %err, "Failed to release FSM lock after routing failed");

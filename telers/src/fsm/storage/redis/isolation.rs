@@ -138,6 +138,7 @@ impl Lease {
 }
 
 impl EventIsolation for RedisEventIsolation {
+    type Error = Error;
     type Guard = RedisGuard;
 
     fn same_lock(&self, key: &StorageKey, other: &Self, other_key: &StorageKey) -> bool {
@@ -145,7 +146,7 @@ impl EventIsolation for RedisEventIsolation {
             && self.key_builder.lock_key(key) == other.key_builder.lock_key(other_key)
     }
 
-    async fn lock(&self, key: &StorageKey) -> Result<Self::Guard, Error> {
+    async fn lock(&self, key: &StorageKey) -> Result<Self::Guard, Self::Error> {
         let key = self.key_builder.lock_key(key);
         let mut token = [0; 16];
         fill(&mut token).map_err(|err| {
@@ -172,7 +173,7 @@ impl EventIsolation for RedisEventIsolation {
         })
     }
 
-    async fn unlock(&self, mut guard: Self::Guard) -> Result<(), Error> {
+    async fn unlock(&self, mut guard: Self::Guard) -> Result<(), Self::Error> {
         let Some(lease) = &guard.lease else {
             return Ok(());
         };

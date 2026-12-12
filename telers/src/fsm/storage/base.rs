@@ -93,6 +93,8 @@ pub trait EventIsolation: Clone {
     /// Whether this policy needs a lock around routing.
     const ENABLED: bool = true;
 
+    type Error: Into<Error>;
+
     /// Cancellation drops the guard without calling [`unlock`](Self::unlock).
     type Guard: Send;
 
@@ -106,13 +108,16 @@ pub trait EventIsolation: Clone {
     ///
     /// # Errors
     /// Returns an error if the lock could not be acquired.
-    fn lock(&self, key: &StorageKey) -> impl Future<Output = Result<Self::Guard, Error>> + Send;
+    fn lock(
+        &self,
+        key: &StorageKey,
+    ) -> impl Future<Output = Result<Self::Guard, Self::Error>> + Send;
 
     /// Release the guard. Remote backends can wait for confirmation here.
     ///
     /// # Errors
     /// Returns an error if the lock could not be released.
-    fn unlock(&self, guard: Self::Guard) -> impl Future<Output = Result<(), Error>> + Send {
+    fn unlock(&self, guard: Self::Guard) -> impl Future<Output = Result<(), Self::Error>> + Send {
         async move {
             drop(guard);
             Ok(())
@@ -125,11 +130,12 @@ pub trait EventIsolation: Clone {
 pub struct DisabledEventIsolation;
 
 impl EventIsolation for DisabledEventIsolation {
+    type Error = Error;
     type Guard = ();
 
     const ENABLED: bool = false;
 
-    fn lock(&self, _key: &StorageKey) -> impl Future<Output = Result<(), Error>> + Send {
+    fn lock(&self, _key: &StorageKey) -> impl Future<Output = Result<(), Self::Error>> + Send {
         ready(Ok(()))
     }
 }

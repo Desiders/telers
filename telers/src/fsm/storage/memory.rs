@@ -57,13 +57,14 @@ pub struct MemoryGuard {
 }
 
 impl EventIsolation for MemoryEventIsolation {
+    type Error = Error;
     type Guard = MemoryGuard;
 
     fn same_lock(&self, key: &StorageKey, other: &Self, other_key: &StorageKey) -> bool {
         Arc::ptr_eq(&self.locks, &other.locks) && key == other_key
     }
 
-    async fn lock(&self, key: &StorageKey) -> Result<Self::Guard, Error> {
+    async fn lock(&self, key: &StorageKey) -> Result<Self::Guard, Self::Error> {
         let lock = {
             let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
             locks.get(key).and_then(Weak::upgrade).unwrap_or_else(|| {
