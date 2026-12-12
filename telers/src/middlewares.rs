@@ -1,12 +1,58 @@
-//! This module contains inner and outer middlewares.
+//! Run shared logic around routing or around a matched handler.
 //!
-//! Middlewares are designed to be `inner` and `outer`.
-//! You can read more about each middleware type in their modules:
-//! - [`inner module`]
-//! - [`outer module`]
+//! ```text
+//! outer middleware → observer filters → handler filters → inner middleware → handler
+//! ```
 //!
-//! [`inner module`]: inner
-//! [`outer module`]: outer
+//! - Use [outer middleware](outer) to prepare data for filters or to observe
+//!   updates even when no handler matches. [`Router::on_update_middleware`](crate::Router::on_update_middleware)
+//!   wraps the update observer and subsequent event-specific routing.
+//! - Use [inner middleware](inner) for work that requires a match. If a
+//!   handler returns [`Skip`](crate::event::EventReturn::Skip), the next
+//!   matching handler runs its own inner chain.
+//!
+//! # Built-in middleware
+//!
+//! [`Router::configure_default`](crate::Router::configure_default) installs
+//! [`outer::UserContext`] and [`inner::Logging`]. Add [`outer::FSMContext`]
+//! for [conversations](crate::fsm), [`inner::Throttling`] for rate limits or
+//! [`inner::CallbackAnswer`] to acknowledge button clicks.
+//!
+//! ```rust
+//! use telers::{middlewares::inner::CallbackAnswer, prelude::*};
+//!
+//! async fn record_click(query: CallbackQuery) {
+//!     println!("Received callback {}", query.id);
+//! }
+//!
+//! let router: Router = Router::new("buttons").on_callback_query(|observer| {
+//!     observer
+//!         .register_inner_middleware(CallbackAnswer::new().pre(true))
+//!         .register(Handler::new(record_click))
+//! });
+//! ```
+//!
+//! Here the middleware answers the query **before** the handler. Leave off
+//! `.pre(true)` to answer afterwards. Avoid answering the same query again
+//! in the handler.
+//!
+//! # Custom middleware
+//!
+//! Call `next(request).await` to continue. Code after the call can inspect the
+//! result or clean up. Returning without calling `next` stops that chain.
+//! See [`OuterMiddleware`] and [`InnerMiddleware`] for the two signatures.
+//!
+//! ```rust
+//! use telers::{middlewares::OuterNext, Request, Router};
+//!
+//! let router: Router = Router::new("timing")
+//!     .on_update_middleware(|request: Request, next: OuterNext| async move {
+//!         let start = std::time::Instant::now();
+//!         let result = next(request).await;
+//!         println!("Routing took {:?}", start.elapsed());
+//!         result
+//!     });
+//! ```
 
 #![allow(clippy::module_name_repetitions)]
 

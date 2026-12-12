@@ -1,8 +1,11 @@
-//! Receiving updates via webhooks instead of long polling (feature `webhooks`).
+//! Receive updates over HTTP.
 //!
-//! - [`axum`] (feature `axum`) mounts the bot as an `axum` router which accepts updates from
-//!   the Telegram server: see [`axum::get_updates_router`] and the `examples/axum_webhook`
-//!   example for a complete setup
+//! Enable `webhooks-axum` for the Axum adapter. Register your public HTTPS
+//! URL with [`SetWebhook`](crate::methods::SetWebhook) and mount the matching path
+//! on your server. Configure the same secret token on both sides.
+//!
+//! For other servers, deserialize the request body as an [`Update`](crate::types::Update)
+//! after verifying the request, then call [`Dispatcher::feed_update`](crate::Dispatcher::feed_update).
 
 pub(crate) mod secret;
 
