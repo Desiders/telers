@@ -13,7 +13,7 @@
  - **Windows and dialogs**. A dialog is a set of windows, each window is a set of widgets, and the dialog owns the navigation between them.
  - **Widget library**. Text, inline and reply keyboards, input fields, link previews, media, calendars, pagers and stateful widgets are included.
  - **Stack navigation**. Dialogs are kept on a stack, so `start`, `switch_to`, `next`, `back` and `done` behave like in `aiogram-dialog`.
- - **Persistence for free**. Dialog data lives in `telers::fsm::Context`, so any `telers` storage (`memory-storage`, `redis-storage`, your own) keeps the conversation between restarts.
+ - **FSM storage**. Dialog data lives in `telers::fsm::Context`. Persistence follows your chosen storage backend; memory storage keeps conversations while the process runs.
  - **Extractors**. `DialogManager` is a handler argument, exactly like `FSMContext` in `telers`.
  - **Middleware integration**. One call, `setup_dialogs::<S>()`, registers the middlewares and the event handler on an observer.
 
@@ -136,14 +136,12 @@ pub fn dialog() -> impl Dialog {
             ),
         ],
     )])
-    // Always reset the stack when this dialog is started, so `/start` returns to a clean menu.
+    // Root makes `/start` reset the current stack and return to a clean menu.
     .with_launch_mode(LaunchMode::Root)
 }
 ```
 
-`LaunchMode` decides how a dialog behaves when it is started: `Standard` (the default) puts no restrictions on it, `Root` always resets the stack, `Exclusive` additionally forbids starting any other dialog on top of it, and `SingleTop` is not repeated on top of the stack, so starting the same dialog again replaces it.
-
-For more, check out the [example below][examples/dialogs_mega] and the [source][source].
+`LaunchMode::Standard` allows dialogs to stack. `Root` resets the target stack. `Exclusive` also prevents opening another dialog on top. `SingleTop` replaces a repeated dialog with a fresh intent, so old callbacks and jobs expire. `StartMode::NewStack` opens a separate stack even for `Root` and `Exclusive` dialogs.
 
 ## Widgets
 
@@ -159,8 +157,23 @@ For more, check out the [example below][examples/dialogs_mega] and the [source][
 | Request a reply | `ReplyKeyboard`, `ReplyButton`, `ReplyKeyboardRemove`, `RequestContact`, `RequestLocation`, `RequestPoll` |
 | Send media and previews | `StaticMedia`, `DynamicMedia`, `MediaScroll`, `LinkPreview` |
 
+## Runtime hooks and data
+
+Dialog `.on_start`, `.on_close`, and `.on_process_result_with_manager` handlers receive a borrowed `DialogControl`, so hooks can read or update the active context without depending on a storage or client type. Action-returning result hooks support declarative transitions.
+
+Dialog getters run before window getters. Use `.getter(DataGetter::new(...))` to compute fields for rendering and callback routing without saving them to the FSM. `FormatText` supports nested paths such as `{profile[name]}` and `{items[0].title}`, plus escaped braces.
+
+`EventContext` exposes `bot_id`. To access the bot with its original session type, use `ctx.runtime_data::<Bot<Client>>(EVENT_BOT_KEY)` in a widget.
+
+## Background updates
+
+Pass the same isolation instance to `FSMContextMiddleware::new(storage).isolation(isolation.clone())` and `manager.background(&bot, isolation).await?`. Create the controller in the handler, then run its operations in a separate task. Awaiting the job inside the handler would keep the FSM lock it needs. See the [`/background` example](../examples/dialogs_mega/src/dialogs/background.rs).
+
+Updates return `DialogError::NoContext` if the dialog has closed, restarted, moved to a different destination or is covered by another dialog. Use `background_for_stack` to start a dialog on a named stack. Incoming messages and reply keyboards use the default stack. Inline callbacks target the stack that owns the active intent.
+
 ## Examples
- - [Dialogs mega][examples/dialogs_mega]. One bot that demonstrates every widget: a root menu that starts each feature dialog, and every screen returns with `Button::done`.
+
+[Dialogs mega][examples/dialogs_mega] demonstrates the widgets in a single bot. Send `/start` to open the menu or `/background` to run a progress job alongside it.
 
 You may consider checking out [this directory][examples] for more examples.
 
@@ -174,7 +187,6 @@ This project is licensed under either of the following licenses, at your option:
  - [Apache License, Version 2.0][licence_apache]
  - [MIT License][licence_mit]
 
-[source]: https://github.com/Desiders/telers/tree/dev-1.x/telers-dialog
 [examples]: https://github.com/Desiders/telers/tree/dev-1.x/examples
 [examples/dialogs_mega]: https://github.com/Desiders/telers/tree/dev-1.x/examples/dialogs_mega
 [licence_mit]: https://github.com/Desiders/telers/blob/dev-1.x/LICENSE-MIT

@@ -1,6 +1,7 @@
 use crate::{
     entities::{
-        chat_event_from_update, ChatEvent, EventContext, CHAT_EVENT_KEY, EVENT_CONTEXT_KEY,
+        chat_event_from_update, ChatEvent, EventContext, CHAT_EVENT_KEY, EVENT_BOT_KEY,
+        EVENT_CONTEXT_KEY,
     },
     manager::DialogManager,
     registry::DialogRegistry,
@@ -81,6 +82,7 @@ where
     ) -> impl Future<Output = MiddlewareResult<Client>> + Send {
         let chat_event = chat_event_from_update(request.update.as_ref());
         if let Some(chat_event) = chat_event {
+            request.context.insert(EVENT_BOT_KEY, request.bot.clone());
             let event_context = EventContext::new(request.bot.clone(), chat_event.clone());
             request.context.insert(EVENT_CONTEXT_KEY, event_context);
             request.context.insert(CHAT_EVENT_KEY, chat_event);
@@ -217,7 +219,7 @@ mod tests {
     };
     use crate::{
         dialog,
-        entities::{CHAT_EVENT_KEY, EVENT_CONTEXT_KEY},
+        entities::{EventContext, StartMode, CHAT_EVENT_KEY, EVENT_BOT_KEY, EVENT_CONTEXT_KEY},
         widgets::text,
         window, DialogManager, DialogRegistry,
     };
@@ -269,6 +271,109 @@ mod tests {
 
         assert!(request.context.contains_key(EVENT_CONTEXT_KEY));
         assert!(request.context.contains_key(CHAT_EVENT_KEY));
+    }
+
+    #[tokio::test]
+    async fn middleware_continues_without_dialog_context_for_senderless_message() {
+        let request = Request::<Reqwest> {
+            bot: Bot::default(),
+            update: Arc::new(Update::Message(UpdateMessage::new(
+                1,
+                MessageText::new(1, 1, ChatPrivate::new(10), "senderless"),
+            ))),
+            context: Context::default(),
+            extensions: Extensions::default(),
+        };
+        let response = DialogContextMiddleware::new()
+            .call(request, unhandled_next())
+            .await
+            .expect("continue routing");
+        assert!(!response.request.context.contains_key(EVENT_CONTEXT_KEY));
+        assert!(!response.request.context.contains_key(CHAT_EVENT_KEY));
+    }
+
+    #[tokio::test]
+    async fn custom_session_dialog_manager_can_start_after_middleware_setup() {
+        let bot = crate::message_manager::tests::mock_bot(&[(
+            200,
+            r#"{"ok":true,"result":{"message_id":20,"date":1,"chat":{"id":1,"type":"private"},"text":"hello"}}"#,
+        )]);
+        let storage = MemoryStorage::new();
+        let fsm = FSMContext::new(storage, StorageKey::new(bot.id, 1, 1, None, None));
+        let mut context = Context::default();
+        context.insert("fsm_context", fsm);
+        let mut extensions = Extensions::default();
+        extensions.insert(
+            DialogRegistry::new()
+                .register(dialog([window("state", [text("hello")])]))
+                .expect("registration"),
+        );
+        let request = Request {
+            bot: (*bot).clone(),
+            update: Arc::new(Update::Message(UpdateMessage::new(
+                1,
+                MessageText::new(1, 1, ChatPrivate::new(1), "/start")
+                    .from(User::new(1, false, "user")),
+            ))),
+            context,
+            extensions,
+        };
+        let next: Next<crate::message_manager::tests::MockSession> = Box::new(|request| {
+            Box::pin(async move {
+                Ok(Response {
+                    request,
+                    propagate_result: PropagateEventResult::Unhandled,
+                })
+            })
+        });
+        let request = DialogContextMiddleware::new()
+            .call(request, next)
+            .await
+            .expect("event middleware")
+            .request;
+        assert_eq!(
+            request
+                .context
+                .get::<EventContext>(EVENT_CONTEXT_KEY)
+                .expect("normalized metadata")
+                .bot_id,
+            bot.id
+        );
+        assert_eq!(
+            request
+                .context
+                .get::<Bot<crate::message_manager::tests::MockSession>>(EVENT_BOT_KEY)
+                .expect("typed event bot")
+                .id,
+            bot.id
+        );
+        let next: Next<crate::message_manager::tests::MockSession> = Box::new(|request| {
+            Box::pin(async move {
+                Ok(Response {
+                    request,
+                    propagate_result: PropagateEventResult::Unhandled,
+                })
+            })
+        });
+        let request = DialogManagerMiddleware::<MemoryStorage>::new()
+            .call(request, next)
+            .await
+            .expect("manager middleware")
+            .request;
+        let manager = DialogManager::<MemoryStorage>::extract(&request)
+            .await
+            .expect("manager extraction");
+
+        let context = manager
+            .start(
+                &request.bot,
+                "state",
+                telers::serialization::Value::default(),
+                StartMode::Normal,
+            )
+            .await
+            .expect("custom client dialog start");
+        assert_eq!(context.state, "state");
     }
 
     #[tokio::test]

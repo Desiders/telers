@@ -56,6 +56,22 @@ impl RenderContext {
     }
 }
 
+/// Build the shared data available to dialog and window getters.
+#[must_use]
+pub fn base_data(context: &Context) -> DataMap {
+    let mut data = context.dialog_data.clone();
+    data.insert("start_data".into(), context.start_data.clone());
+    data.insert(
+        "dialog_data".into(),
+        telers::serialization::to_value(&context.dialog_data).unwrap_or_default(),
+    );
+    data.insert(
+        "widget_data".into(),
+        telers::serialization::to_value(&context.widget_data).unwrap_or_default(),
+    );
+    data
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ChatEvent, Context, DataMap, EventContext, RenderContext};

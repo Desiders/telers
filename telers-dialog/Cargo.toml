@@ -30,5 +30,6 @@ time = { version = "0.3", features = ["macros"] }
 tracing = "0.1"
 
 [dev-dependencies]
+anyhow = "1.0"
 telers = { path = "../telers", features = ["memory-storage"] }
-tokio = { version = "1.36", features = ["macros", "rt"] }
+tokio = { version = "1.36", features = ["macros", "rt", "time"] }

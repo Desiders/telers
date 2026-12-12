@@ -37,6 +37,7 @@ mod text;
 mod widget;
 
 pub(super) use input::MultiInput;
+pub(crate) use kbd::parse_callback_data;
 pub(super) use kbd::MultiKeyboard;
 pub(crate) use widget::ensure_widgets;
 
