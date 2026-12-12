@@ -64,7 +64,7 @@ where
     }
 
     #[builder(
-        start_fn = builder_from_boxed,
+        start_fn(name = builder_from_boxed, vis = ""),
         builder_type(vis = "pub"),
         state_mod(vis = "pub"),
         finish_fn(vis = "pub")
