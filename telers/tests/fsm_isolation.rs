@@ -2,23 +2,23 @@
 
 #![cfg(feature = "memory-storage")]
 
-use std::{
-    future::{pending, ready, Future},
-    io,
-    sync::Arc,
-};
 use telers::{
     errors::{EventErrorKind, HandlerError},
-    event::EventReturn,
+    event::{telegram::Handler, EventReturn},
     filters::State,
     fsm::{
         storage::Error, EventIsolation, MemoryEventIsolation, MemoryStorage, Storage, StorageKey,
         Strategy,
     },
-    middlewares::outer,
-    prelude::*,
-    types::{ChatPrivate, MessageText, UpdateMessage, User},
-    Context, FSMContext,
+    middlewares::outer::FSMContext as FSMContextMiddleware,
+    types::{ChatPrivate, MessageText, Update, UpdateMessage, User},
+    Bot, Context, Dispatcher, FSMContext, Router,
+};
+
+use std::{
+    future::{pending, ready, Future},
+    io,
+    sync::Arc,
 };
 use tokio::sync::Notify;
 use tokio_test::{assert_pending, assert_ready, task::spawn};
@@ -37,7 +37,7 @@ async fn state_filter_sees_the_previous_handlers_write() {
     let gate = Arc::new(Notify::new());
     let router: Router = Router::new("form")
         .on_update_middleware(
-            outer::FSMContext::new(storage.clone())
+            FSMContextMiddleware::new(storage.clone())
                 .strategy(Strategy::Chat)
                 .isolation(MemoryEventIsolation::new())
                 .destiny("form"),
@@ -84,11 +84,13 @@ async fn state_filter_sees_the_previous_handlers_write() {
 #[tokio::test]
 async fn nested_observers_share_one_lock() {
     let storage = MemoryStorage::new();
-    let middleware = outer::FSMContext::new(storage.clone()).isolation(MemoryEventIsolation::new());
+    let middleware =
+        FSMContextMiddleware::new(storage.clone()).isolation(MemoryEventIsolation::new());
     let router: Router = Router::new("main")
-        .on_all(|o| o.register_outer_middleware(middleware.clone()))
-        .on_message(|o| {
-            o.register(Handler::new(|ctx: FSMContext<MemoryStorage>| async move {
+        .on_all(|observer| observer.register_outer_middleware(middleware.clone()))
+        .on_update_middleware(middleware.destiny("other"))
+        .on_message(|observer| {
+            observer.register(Handler::new(|ctx: FSMContext<MemoryStorage>| async move {
                 ctx.set_state("handled").await.unwrap();
             }))
         });
@@ -103,19 +105,45 @@ async fn nested_observers_share_one_lock() {
 }
 
 #[tokio::test]
+async fn a_separate_update_in_the_same_task_waits_for_the_lock() {
+    let middleware =
+        FSMContextMiddleware::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new());
+    let nested: Router = Router::new("nested").on_update_middleware(middleware.clone());
+    let nested = Dispatcher::from_router(Bot::default(), nested);
+    let router: Router = Router::new("main")
+        .on_update_middleware(middleware)
+        .on_message(|observer| {
+            observer.register(Handler::new(move || {
+                let mut nested = nested.clone();
+                async move {
+                    let mut update =
+                        spawn(nested.feed_update(Bot::default(), message(2, 42, Some(7))));
+                    assert_pending!(update.poll());
+                }
+            }))
+        });
+
+    let mut dispatcher = Dispatcher::from_router(Bot::default(), router);
+    dispatcher
+        .feed_update(Bot::default(), message(1, 42, Some(7)))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn error_routing_reacquires_the_lock_and_releases_it_on_cancellation() {
     let storage = MemoryStorage::new();
     let isolation = MemoryEventIsolation::new();
-    let middleware = outer::FSMContext::new(storage.clone()).isolation(isolation.clone());
+    let middleware = FSMContextMiddleware::new(storage.clone()).isolation(isolation.clone());
     let router: Router = Router::new("main")
-        .on_all(|o| o.register_outer_middleware(middleware.clone()))
-        .on_message(|o| {
-            o.register(Handler::new(|| async {
+        .on_all(|observer| observer.register_outer_middleware(middleware.clone()))
+        .on_message(|observer| {
+            observer.register(Handler::new(|| async {
                 Err::<EventReturn, _>(HandlerError::from_display("handler failed"))
             }))
         })
-        .on_error(|o| {
-            o.register(Handler::new(
+        .on_error(|observer| {
+            observer.register(Handler::new(
                 |err: EventErrorKind, form: FSMContext<MemoryStorage>| async move {
                     assert!(matches!(err, EventErrorKind::Handler(_)));
                     form.set_state("handling error").await.unwrap();
@@ -154,9 +182,11 @@ impl EventIsolation for Unavailable {
 #[tokio::test]
 async fn only_updates_with_a_conversation_need_a_lock() {
     let router: Router = Router::new("main")
-        .on_update_middleware(outer::FSMContext::new(MemoryStorage::new()).isolation(Unavailable))
-        .on_message(|o| {
-            o.register(Handler::new(|context: Context| async move {
+        .on_update_middleware(
+            FSMContextMiddleware::new(MemoryStorage::new()).isolation(Unavailable),
+        )
+        .on_message(|observer| {
+            observer.register(Handler::new(|context: Context| async move {
                 assert!(context.contains_key("fsm_storage"));
                 assert!(!context.contains_key("fsm_context"));
             }))
@@ -177,34 +207,34 @@ async fn only_updates_with_a_conversation_need_a_lock() {
 async fn isolation_is_opt_in() {
     let started = Arc::new(Notify::new());
     let router: Router = Router::new("main")
-        .on_update_middleware(outer::FSMContext::new(MemoryStorage::new()))
-        .on_message(|o| {
+        .on_update_middleware(FSMContextMiddleware::new(MemoryStorage::new()))
+        .on_message(|observer| {
             let started = started.clone();
-            o.register(Handler::new(move || {
+            observer.register(Handler::new(move || {
                 let started = started.clone();
                 async move { started.notified().await }
             }))
         });
     let mut first = Dispatcher::from_router(Bot::default(), router);
     let mut second = first.clone();
-    let mut a = spawn(first.feed_update(Bot::default(), message(1, 42, Some(7))));
-    let mut b = spawn(second.feed_update(Bot::default(), message(2, 42, Some(7))));
-    assert_pending!(a.poll());
-    assert_pending!(b.poll());
+    let mut first_update = spawn(first.feed_update(Bot::default(), message(1, 42, Some(7))));
+    let mut second_update = spawn(second.feed_update(Bot::default(), message(2, 42, Some(7))));
+    assert_pending!(first_update.poll());
+    assert_pending!(second_update.poll());
     started.notify_waiters();
-    assert_ready!(a.poll()).unwrap();
-    assert_ready!(b.poll()).unwrap();
+    assert_ready!(first_update.poll()).unwrap();
+    assert_ready!(second_update.poll()).unwrap();
 }
 
 #[tokio::test]
 async fn a_nested_isolation_policy_still_takes_its_own_lock() {
     let router: Router = Router::new("main")
         .on_update_middleware(
-            outer::FSMContext::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new()),
+            FSMContextMiddleware::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new()),
         )
-        .on_message(|o| {
-            o.register_outer_middleware(
-                outer::FSMContext::new(MemoryStorage::new()).isolation(Unavailable),
+        .on_message(|observer| {
+            observer.register_outer_middleware(
+                FSMContextMiddleware::new(MemoryStorage::new()).isolation(Unavailable),
             )
         });
     let mut dispatcher = Dispatcher::from_router(Bot::default(), router);

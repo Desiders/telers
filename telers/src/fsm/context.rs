@@ -16,7 +16,7 @@ use std::{collections::HashMap, sync::Arc};
 )]
 pub struct Context<S> {
     storage: S,
-    pub(crate) key: Arc<StorageKey>,
+    key: Arc<StorageKey>,
 }
 
 impl<S> Context<S> {
@@ -30,9 +30,15 @@ impl<S> Context<S> {
     }
 
     /// The conversation key after applying the middleware's strategy and destiny.
+    #[inline]
     #[must_use]
     pub fn key(&self) -> &StorageKey {
         &self.key
+    }
+
+    #[inline]
+    pub(crate) fn shared_key(&self) -> Arc<StorageKey> {
+        self.key.clone()
     }
 }
 

@@ -11,34 +11,25 @@ use crate::{
 };
 
 use std::{
-    any::Any,
     fmt::{self, Debug, Formatter},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
-use tokio::task_local;
 use tracing::{event, instrument, Level};
 
-// `on_all` nests event-specific routing inside the update observer. Scope the
-// lock to this call so error routing can reacquire it with the same request.
-task_local! {
-    static ACTIVE_LOCK: Box<dyn Any + Send>;
-}
+// An update and its nested observers share locks. Cloning the request must not
+// keep them alive when the error observer runs.
+type ActiveLocks<I> = Vec<Weak<ActiveLock<I>>>;
 
-fn already_locked<I: EventIsolation + 'static>(isolation: &I, key: &StorageKey) -> bool {
-    ACTIVE_LOCK
-        .try_with(|active| {
-            active
-                .downcast_ref::<(I, Arc<StorageKey>)>()
-                .is_some_and(|(owner, held)| isolation.same_lock(key, owner, held))
-        })
-        .unwrap_or(false)
+struct ActiveLock<I> {
+    isolation: I,
+    key: Arc<StorageKey>,
 }
 
 /// Middleware for creating FSM [`Context`]
 #[derive(Clone)]
 pub struct FSMContext<S, I = DisabledEventIsolation> {
-    isolation: I,
     storage: S,
+    isolation: I,
     strategy: Strategy,
     destiny: &'static str,
 }
@@ -60,10 +51,13 @@ impl<S> FSMContext<S> {
     /// Share a `MemoryEventIsolation` in one process or use `storage.event_isolation()` for Redis.
     #[inline]
     #[must_use]
-    pub fn isolation<I: EventIsolation>(self, isolation: I) -> FSMContext<S, I> {
+    pub fn isolation<I>(self, isolation: I) -> FSMContext<S, I>
+    where
+        I: EventIsolation,
+    {
         FSMContext {
-            isolation,
             storage: self.storage,
+            isolation,
             strategy: self.strategy,
             destiny: self.destiny,
         }
@@ -196,7 +190,15 @@ where
             return next(request).await;
         };
 
-        if !I::ENABLED || already_locked(&self.isolation, context.key()) {
+        if !I::ENABLED {
+            return route(request, context, next).await;
+        }
+
+        let locks = request.extensions.get_or_insert_default::<ActiveLocks<I>>();
+        if locks.iter().filter_map(Weak::upgrade).any(|lock| {
+            self.isolation
+                .same_lock(context.key(), &lock.isolation, &lock.key)
+        }) {
             return route(request, context, next).await;
         }
 
@@ -204,10 +206,14 @@ where
             Ok(guard) => guard,
             Err(err) => return Err((middleware_error(err), request)),
         };
-        let active = Box::new((self.isolation.clone(), Arc::clone(&context.key)));
-        let result = ACTIVE_LOCK
-            .scope(active, route(request, context, next))
-            .await;
+        let lock = Arc::new(ActiveLock {
+            isolation: self.isolation.clone(),
+            key: context.shared_key(),
+        });
+        locks.push(Arc::downgrade(&lock));
+
+        let result = route(request, context, next).await;
+        drop(lock);
 
         match (result, self.isolation.unlock(guard).await) {
             (Ok(response), Err(err)) => Err((middleware_error(err), response.request)),

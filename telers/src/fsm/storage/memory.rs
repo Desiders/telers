@@ -18,6 +18,7 @@ pub struct MemoryEventIsolation {
 }
 
 impl MemoryEventIsolation {
+    #[inline]
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -49,8 +50,8 @@ impl Drop for LockEntry {
     }
 }
 
-/// Releases the in-process lock when dropped.
 #[derive(Debug)]
+#[must_use = "dropping the guard releases the in-memory lock"]
 pub struct MemoryGuard {
     _guard: OwnedMutexGuard<LockEntry>,
 }
