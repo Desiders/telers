@@ -1,15 +1,11 @@
-use crate::{
-    errors::{HandlerError, MiddlewareError},
-    serialization::{DeserializeOwned, Serialize},
-};
+pub use crate::errors::StorageError as Error;
+
+use crate::serialization::{DeserializeOwned, Serialize};
+
 use std::{
-    borrow::Cow,
     collections::HashMap,
-    error::Error as StdError,
-    fmt::Debug,
     future::{ready, Future},
 };
-use thiserror;
 
 pub const DEFAULT_DESTINY: &str = "default";
 
@@ -51,40 +47,6 @@ impl StorageKey {
             destiny,
             ..self
         }
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("Storage error: {msg}")]
-pub struct Error {
-    msg: Cow<'static, str>,
-    source: Box<dyn StdError + Send + Sync>,
-}
-
-impl Error {
-    #[must_use]
-    pub fn new<T>(msg: impl Into<Cow<'static, str>>, source: T) -> Self
-    where
-        T: StdError + Send + Sync + 'static,
-    {
-        Self {
-            msg: msg.into(),
-            source: Box::new(source),
-        }
-    }
-}
-
-/// To possible to wrap [`Error`] error in [`HandlerError`] struct without explicit conversion
-impl From<Error> for HandlerError {
-    fn from(err: Error) -> Self {
-        Self::new(err)
-    }
-}
-
-/// To possible to wrap [`Error`] error in [`MiddlewareError`] struct without explicit conversion
-impl From<Error> for MiddlewareError {
-    fn from(err: Error) -> Self {
-        Self::new(err)
     }
 }
 

@@ -26,6 +26,7 @@ pub mod filter;
 pub mod handler;
 pub mod middleware;
 pub mod session;
+pub mod storage;
 pub mod telegram;
 
 pub use convert::ConvertToType as ConvertToTypeError;
@@ -36,4 +37,5 @@ pub use filter::Error as FilterError;
 pub use handler::Error as HandlerError;
 pub use middleware::Error as MiddlewareError;
 pub use session::ErrorKind as SessionErrorKind;
+pub use storage::Error as StorageError;
 pub use telegram::ErrorKind as TelegramErrorKind;
