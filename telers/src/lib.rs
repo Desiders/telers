@@ -1,60 +1,77 @@
-//! An asynchronous framework for the Telegram Bot API written in Rust.
+//! Build asynchronous bots for the [Telegram Bot API](https://core.telegram.org/bots/api).
 //!
-//! `telers` makes it easy to create Telegram bots: it provides a system of routers, middlewares,
-//! filters and handlers (inspired by [`aiogram`]), and an extractor system for handler arguments
-//! similar to the ones in `axum` and `actix`.
-//! Types and methods mirror the [Telegram Bot API] documentation: the same objects with the same
-//! fields, plus generated helper methods and builders.
+//! Use [`Bot`] alone to [send requests](client). For an interactive bot, a
+//! [`Dispatcher`] feeds updates to a [`Router`]. The router checks [filters]
+//! and calls a handler with the [arguments it declares](extractor).
 //!
 //! # Quick start
 //!
-//! An echo bot (reads the token from the `BOT_TOKEN` environment variable):
+//! Add `telers` and `tokio` (features `macros` and `rt`). Set `BOT_TOKEN`
+//! to the token from [@BotFather](https://t.me/BotFather). Run this bot
+//! and send it `/start`.
 //!
 //! ```no_run
-//! use telers::prelude::*;
+//! use telers::{filters::CommandStart, prelude::*};
 //!
-//! async fn echo_handler(bot: Bot, message: Message) -> HandlerResult<()> {
-//!     bot.send(message.copy_to(message.chat().id())).await?;
+//! async fn greet(bot: Bot, message: Message) -> HandlerResult<()> {
+//!     bot.send(message.reply("Hello!")).await?;
 //!     Ok(())
 //! }
 //!
 //! #[tokio::main(flavor = "current_thread")]
 //! async fn main() {
 //!     let bot = Bot::from_env();
+//!     let router = Router::new("main").on_message(|observer| {
+//!         observer.register(Handler::new(greet).filter(CommandStart::default()))
+//!     });
 //!
-//!     let router = Router::new("main")
-//!         .on_message(|observer| observer.register(Handler::new(echo_handler)));
-//!
-//!     let dispatcher = Dispatcher::from_router(bot, router);
-//!
-//!     dispatcher.run_polling().await.expect("Polling failed");
+//!     Dispatcher::from_router(bot, router)
+//!         .run_polling()
+//!         .await
+//!         .expect("Polling failed");
 //! }
 //! ```
 //!
-//! Pass application dependencies such as configuration and database pools through [`Extension`]:
-//! register a value with [`DispatcherBuilder::extension`], then take
-//! `Extension(config): Extension<Config>` in the handler. See [`extensions`] for an example.
+//! The [prelude] imports the handler types and reply shortcuts.
+//! `message.reply` builds a request. [`Bot::send`] sends it.
 //!
-//! # Where to go next
+//! # Build a bot
 //!
-//! - [`prelude`] — common handler types and helper traits
-//! - [`extensions`] — passing application dependencies and data to handlers by type
-//! - [`router`] — how events are routed to observers and handlers, controlled by [`EventReturn`](event::EventReturn)
-//! - [`dispatcher`] — polling, allowed updates, startup/shutdown events
-//! - [`middlewares`] — outer and inner middlewares
-//! - [`filters`] — ready-made and custom filters, including the [`SmartFilter`](filters::SmartFilter)
-//! - [`extractor`] — extracting handler arguments from events, extensions and named context values
-//! - [`fsm`] — finite state machine (conversations) with pluggable storage
-//! - [`types`] and [`methods`] — generated Telegram Bot API objects and requests
-//! - [`callback_data`] — packing of structured data into callback data strings with the [`CallbackData`] derive
-//! - [`command`] — commands of a bot as enums with the [`Command`] derive and typed arguments
-//! - [`utils`] — text formatting and rendering helpers, and more
+//! | I want to… | Start here |
+//! | --- | --- |
+//! | Handle `/help`, typed arguments or a `/start` payload | [Commands](command) · [Deep links](utils::deep_linking) |
+//! | Route text, photos or replies to different handlers | [Filters](filters) · [Handler order](router) |
+//! | Add inline buttons and handle clicks | [Keyboards](utils::keyboard) · [Callback data](callback_data) |
+//! | Share configuration or a database pool | [Extensions](extensions) |
+//! | Pass data from middleware to a handler | [Middleware](middlewares) · [Named values](context) |
+//! | Ask a series of questions or build menus | [Conversation state](fsm) · [Dialog example](https://github.com/Desiders/telers/tree/dev-1.x/examples/dialogs_mega) |
+//! | Read, reply to or edit a message | [Types](types) · [Methods](methods) · [Formatting](utils::text) |
+//! | Upload files, download photos or send albums | [Files](client#files) · [Media groups](utils::media_group) |
 //!
-//! More examples can be found in the [examples directory].
+//! # Run and troubleshoot
 //!
-//! [`aiogram`]: https://github.com/aiogram/aiogram/
-//! [Telegram Bot API]: https://core.telegram.org/bots/api
-//! [examples directory]: https://github.com/Desiders/telers/tree/dev-1.x/examples
+//! - Choose [polling or webhooks](dispatcher), configure [shutdown](dispatcher#startup-and-shutdown)
+//!   or [test a handler offline](Dispatcher::feed_update).
+//! - Find out [why a handler was skipped](router#routing-diagnostics) or
+//!   [handle errors](router#error-handling) from [requests and handlers](errors).
+//! - Browse the [runnable examples](https://github.com/Desiders/telers/tree/dev-1.x/examples).
+//!
+//! # Cargo features
+//!
+//! Defaults are `serde` and `default-tls` (native TLS). When disabling defaults,
+//! choose a serialization backend (`serde` or `deser`) and a TLS backend for HTTPS
+//! (`default-tls` or `rustls-tls`). If both serializers are enabled, `deser` takes precedence.
+//!
+//! | Feature | Enables |
+//! | --- | --- |
+//! | `memory-storage`, `redis-storage` | [FSM storage](fsm::storage) in memory or Redis. `storages` enables both. |
+//! | `signal`, `default-signal` | A shutdown future, or automatic signal handling respectively |
+//! | `full` | `storages` and `default-signal` |
+//! | `webhooks-axum` | [Axum webhook](https://github.com/Desiders/telers/tree/dev-1.x/examples/axum_webhook) support |
+//! | `webapp-validation` | [Mini App and login widget verification](utils) |
+//! | `socks` | SOCKS support for [proxies](client::Reqwest::with_proxy) |
+//!
+//! Enable webhooks, Web App validation and SOCKS separately even with `full`.
 
 extern crate self as telers;
 
