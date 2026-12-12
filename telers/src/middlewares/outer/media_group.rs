@@ -62,7 +62,7 @@ impl Drop for GroupGuard<'_> {
 
 /// Route an album once, using the message with the lowest ID for filters and handlers.
 ///
-/// New messages and channel posts with a media group ID wait for 500 ms of
+/// New messages and channel posts with a media group ID wait for 100 ms of
 /// inactivity by default. Edits and individual messages pass through immediately.
 /// Telegram sends no end marker. Albums may be incomplete, and late items
 /// can form a separate album.
@@ -98,7 +98,7 @@ impl Default for MediaGroup {
     fn default() -> Self {
         Self {
             groups: Arc::default(),
-            timeout: Duration::from_millis(500),
+            timeout: Duration::from_millis(100),
         }
     }
 }

@@ -6,7 +6,7 @@ Send two photos and a video as an album. The bot replies once with
 ## How it works
 
 The `MediaGroup` middleware collects messages with the same `media_group_id`.
-Telegram sends no end marker, so by default the middleware waits 500 ms after
+Telegram sends no end marker, so by default the middleware waits 100 ms after
 the last new item. Late items can arrive as a separate group.
 
 The handler takes `Option<Album>`. It counts each message in `album.messages`

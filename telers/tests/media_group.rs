@@ -40,7 +40,7 @@ fn assert_rejected(dispatcher: &mut Dispatcher, bot: &Bot, update: Arc<Update>) 
 async fn out_of_order_items_reach_the_handler_once_after_the_last_new_item() {
     let router: Router = Router::new("albums").on_message(|observer| {
         observer
-            .register_outer_middleware(MediaGroup::new().timeout(Duration::from_millis(100)))
+            .register_outer_middleware(MediaGroup::new())
             .register(
                 Handler::new(|message: Message, album: Album| async move {
                     assert_eq!(message.message_id(), 1);
@@ -107,7 +107,9 @@ async fn unrelated_messages_and_edits_pass_through_immediately() {
 
 #[tokio::test(start_paused = true)]
 async fn concurrent_albums_are_scoped_to_the_bot_chat_connection_and_update_type() {
-    let router: Router = Router::new("albums").on_update_middleware(MediaGroup::new());
+    let timeout = Duration::from_millis(250);
+    let router: Router =
+        Router::new("albums").on_update_middleware(MediaGroup::new().timeout(timeout));
     let bot = Bot::default();
     let dispatcher = Dispatcher::from_router(bot.clone(), router);
     let business = |id, connection: &str| {
@@ -147,7 +149,7 @@ async fn concurrent_albums_are_scoped_to_the_bot_chat_connection_and_update_type
         }
     }))
     .await;
-    assert_eq!(start.elapsed(), Duration::from_millis(500));
+    assert_eq!(start.elapsed(), timeout);
 }
 
 #[tokio::test(start_paused = true)]
@@ -176,7 +178,7 @@ async fn the_same_update_can_start_an_album_after_cancellation_or_completion() {
             .unwrap();
         assert_eq!(album.messages.len(), 1);
         assert_eq!(album.messages[0].message_id(), 2);
-        assert_eq!(start.elapsed(), Duration::from_millis(500));
+        assert_eq!(start.elapsed(), Duration::from_millis(100));
     }
 }
 
@@ -189,11 +191,11 @@ async fn items_join_the_album_until_the_waiting_request_takes_it() {
     let update = message(1, photo(1, 7, "a"));
     let mut first = spawn(dispatcher.feed_update(bot.clone(), update.clone()));
     assert_pending!(first.poll());
-    advance(Duration::from_millis(501)).await;
+    advance(Duration::from_millis(101)).await;
     assert_rejected(&mut other, &bot, update);
     assert_rejected(&mut other, &bot, message(2, photo(2, 7, "a")));
     assert_pending!(first.poll());
-    advance(Duration::from_millis(501)).await;
+    advance(Duration::from_millis(101)).await;
     let response = assert_ready!(first.poll()).unwrap();
     let album = response
         .request
