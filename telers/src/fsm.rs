@@ -14,8 +14,8 @@
 //! # #[cfg(feature = "memory-storage")]
 //! # {
 //! use telers::{
-//!     enums::MessageType, filters, fsm::MemoryStorage, middlewares::outer,
-//!     prelude::*, types::MessageText, FSMContext, State,
+//!     enums::MessageType, filters, fsm::MemoryStorage, middlewares::outer, prelude::*,
+//!     types::MessageText, FSMContext, State,
 //! };
 //!
 //! type Form = FSMContext<MemoryStorage>;
@@ -32,7 +32,8 @@
 //! }
 //!
 //! async fn greet(bot: Bot, message: MessageText, form: Form) -> HandlerResult<()> {
-//!     bot.send(message.answer(format!("Hi, {}!", message.text))).await?;
+//!     bot.send(message.answer(format!("Hi, {}!", message.text)))
+//!         .await?;
 //!     form.finish().await?;
 //!     Ok(())
 //! }
@@ -41,9 +42,11 @@
 //!     .on_update_middleware(outer::FSMContext::new(MemoryStorage::new()))
 //!     .on_message(|o| {
 //!         o.register(Handler::new(ask).filter(filters::CommandStart::default()))
-//!             .register(Handler::new(greet)
-//!                 .filter(filters::State::one(Step::Name))
-//!                 .filter(filters::MessageType::one(MessageType::Text)))
+//!             .register(
+//!                 Handler::new(greet)
+//!                     .filter(filters::State::one(Step::Name))
+//!                     .filter(filters::MessageType::one(MessageType::Text)),
+//!             )
 //!     });
 //! # assert!(router.resolve_used_update_types().contains("message"));
 //! # }

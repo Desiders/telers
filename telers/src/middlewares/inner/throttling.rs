@@ -85,8 +85,8 @@ impl<Client: Send + Sync + 'static> Throttling<Client> {
     /// use std::time::Duration;
     /// use telers::middlewares::inner::Throttling;
     ///
-    /// let limit: Throttling = Throttling::new(Duration::from_secs(2))
-    ///     .on_throttled(|request, info| {
+    /// let limit: Throttling =
+    ///     Throttling::new(Duration::from_secs(2)).on_throttled(|request, info| {
     ///         let id = request.update.update_id();
     ///         async move {
     ///             println!("Skipped update {id}, retry in {:?}", info.time_left);

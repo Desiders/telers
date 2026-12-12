@@ -13,7 +13,8 @@
 //! ```rust
 //! use telers::{
 //!     filters::{CommandObject, CommandStart, DeepLink},
-//!     prelude::*, utils::create_start_link,
+//!     prelude::*,
+//!     utils::create_start_link,
 //! };
 //!
 //! let link = create_start_link("my_bot", "hello world", true).unwrap();
@@ -24,10 +25,11 @@
 //!     Ok(())
 //! }
 //!
-//! let start = CommandStart::builder().deep_link(Some(DeepLink::Encoded)).build();
-//! let router: Router = Router::new("links").on_message(|observer| {
-//!     observer.register(Handler::new(welcome).filter(start))
-//! });
+//! let start = CommandStart::builder()
+//!     .deep_link(Some(DeepLink::Encoded))
+//!     .build();
+//! let router: Router = Router::new("links")
+//!     .on_message(|observer| observer.register(Handler::new(welcome).filter(start)));
 //! ```
 //!
 //! For a [valid raw payload](validate_payload), pair `false` with

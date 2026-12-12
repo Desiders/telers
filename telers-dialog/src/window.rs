@@ -91,15 +91,17 @@ impl IntoWindow for Arc<dyn Window> {
 /// # Example
 ///
 /// ```rust
-/// use telers_dialog::{window, widgets::{text, ButtonAction}, ResultContext};
+/// use telers_dialog::{
+///     widgets::{text, ButtonAction},
+///     window, ResultContext,
+/// };
 ///
 /// async fn handle_result(ctx: ResultContext) -> Option<ButtonAction> {
 ///     let selection = ctx.result_value("item")?;
 ///     Some(ButtonAction::set_dialog_value("chosen", selection.clone()))
 /// }
 ///
-/// let w = window("select_parent", [text("Select an item")])
-///     .on_process_result(handle_result);
+/// let w = window("select_parent", [text("Select an item")]).on_process_result(handle_result);
 /// ```
 #[must_use]
 pub fn window(

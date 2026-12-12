@@ -23,7 +23,11 @@
 //! reply to another message reach `on_reply`.
 //!
 //! ```rust
-//! use telers::{enums::ChatType, filters::{self, SmartFilter}, prelude::*};
+//! use telers::{
+//!     enums::ChatType,
+//!     filters::{self, SmartFilter},
+//!     prelude::*,
+//! };
 //!
 //! async fn on_reply(bot: Bot, message: Message) -> HandlerResult<()> {
 //!     bot.send(message.answer("Reply received")).await?;

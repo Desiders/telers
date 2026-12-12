@@ -9,7 +9,8 @@
 //!
 //! ```rust
 //! use telers::{
-//!     enums::ParseMode, methods::SendMessage,
+//!     enums::ParseMode,
+//!     methods::SendMessage,
 //!     utils::text::{Builder, HTMLFormatter},
 //! };
 //!
@@ -19,7 +20,9 @@
 //!     .quote("Alice & Bob");
 //! assert_eq!(text.get_text(), "<b>Team</b>: Alice &amp; Bob");
 //!
-//! let request = SendMessage::new(text.get_text()).chat_id(42_i64).parse_mode(ParseMode::HTML);
+//! let request = SendMessage::new(text.get_text())
+//!     .chat_id(42_i64)
+//!     .parse_mode(ParseMode::HTML);
 //! ```
 //!
 //! # Recover formatting
@@ -34,7 +37,8 @@
 //!
 //! async fn repeat(bot: Bot, message: Message) -> HandlerResult<()> {
 //!     if let Some(html) = message.html_text().or_else(|| message.html_caption()) {
-//!         bot.send(message.answer(html).parse_mode(ParseMode::HTML)).await?;
+//!         bot.send(message.answer(html).parse_mode(ParseMode::HTML))
+//!             .await?;
 //!     }
 //!     Ok(())
 //! }

@@ -11,17 +11,20 @@
 //!
 //! ```rust
 //! use telers::{
-//!     errors::HandlerError, filters::CommandStart, fsm::MemoryStorage,
-//!     middlewares::outer, prelude::*,
+//!     errors::HandlerError, filters::CommandStart, fsm::MemoryStorage, middlewares::outer,
+//!     prelude::*,
 //! };
 //! use telers_dialog::{
-//!     dialog, window, Data, DialogManager, DialogObserverExt, DialogRegistry, StartMode,
+//!     dialog,
 //!     widgets::{keyboard, text, Button, InlineKeyboard},
+//!     window, Data, DialogManager, DialogObserverExt, DialogRegistry, StartMode,
 //! };
 //!
 //! async fn open(bot: Bot, manager: DialogManager<MemoryStorage>) -> HandlerResult<()> {
-//!     manager.start(&bot, "menu", Data::default(), StartMode::ResetStack)
-//!         .await.map_err(HandlerError::new)?;
+//!     manager
+//!         .start(&bot, "menu", Data::default(), StartMode::ResetStack)
+//!         .await
+//!         .map_err(HandlerError::new)?;
 //!     Ok(())
 //! }
 //!

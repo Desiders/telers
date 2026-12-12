@@ -13,7 +13,10 @@
 //!
 //! let first = Strategy::GlobalUser.apply(10, user, None, None);
 //! let second = Strategy::GlobalUser.apply(20, user, None, None);
-//! assert_eq!((first.chat_id, first.user_id), (second.chat_id, second.user_id));
+//! assert_eq!(
+//!     (first.chat_id, first.user_id),
+//!     (second.chat_id, second.user_id)
+//! );
 //! ```
 
 use std::fmt::{self, Display};

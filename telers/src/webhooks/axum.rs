@@ -5,7 +5,10 @@
 //! By default, the handler acknowledges valid updates without waiting for processing to finish.
 //!
 //! ```rust
-//! use telers::{prelude::*, webhooks::axum::{get_updates_router, UpdatesHandler}};
+//! use telers::{
+//!     prelude::*,
+//!     webhooks::axum::{get_updates_router, UpdatesHandler},
+//! };
 //!
 //! fn app(bot: Bot, router: Router, secret: String) -> axum::Router {
 //!     let dispatcher = Dispatcher::from_router(bot.clone(), router);

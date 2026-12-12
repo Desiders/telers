@@ -105,15 +105,21 @@ impl IntoDialog for Arc<dyn Dialog> {
 /// # Example
 ///
 /// ```rust
-/// use telers_dialog::{dialog, window, widgets::{text, ButtonAction}, ResultContext};
+/// use telers_dialog::{
+///     dialog,
+///     widgets::{text, ButtonAction},
+///     window, ResultContext,
+/// };
 ///
 /// async fn handle_result(ctx: ResultContext) -> Option<ButtonAction> {
 ///     let username = ctx.result_value("username")?;
-///     Some(ButtonAction::set_dialog_value("selected_user", username.clone()))
+///     Some(ButtonAction::set_dialog_value(
+///         "selected_user",
+///         username.clone(),
+///     ))
 /// }
 ///
-/// let d = dialog([window("parent", [text("Parent")])])
-///     .on_process_result(handle_result);
+/// let d = dialog([window("parent", [text("Parent")])]).on_process_result(handle_result);
 /// ```
 #[must_use]
 pub fn dialog<W>(windows: impl IntoIterator<Item = W>) -> DialogImpl

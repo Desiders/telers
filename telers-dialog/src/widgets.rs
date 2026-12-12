@@ -16,7 +16,10 @@
 //! adds `TemplateText` for MiniJinja templates.
 //!
 //! ```rust
-//! use telers_dialog::{window, widgets::{keyboard, text, Button, InlineKeyboard}};
+//! use telers_dialog::{
+//!     widgets::{keyboard, text, Button, InlineKeyboard},
+//!     window,
+//! };
 //!
 //! let navigation = InlineKeyboard::builder()
 //!     .row([Button::back("prev", "Back"), Button::done("finish", "Done")])

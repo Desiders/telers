@@ -45,13 +45,14 @@
 //! ```rust
 //! use telers::{middlewares::OuterNext, Request, Router};
 //!
-//! let router: Router = Router::new("timing")
-//!     .on_update_middleware(|request: Request, next: OuterNext| async move {
+//! let router: Router = Router::new("timing").on_update_middleware(
+//!     |request: Request, next: OuterNext| async move {
 //!         let start = std::time::Instant::now();
 //!         let result = next(request).await;
 //!         println!("Routing took {:?}", start.elapsed());
 //!         result
-//!     });
+//!     },
+//! );
 //! ```
 
 #![allow(clippy::module_name_repetitions)]

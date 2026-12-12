@@ -42,7 +42,8 @@
 //!
 //! let router: Router = Router::new("main")
 //!     .on_update_middleware(|mut req: Request, next: OuterNext| async move {
-//!         req.context.insert("request_id", RequestId(req.update.update_id()));
+//!         req.context
+//!             .insert("request_id", RequestId(req.update.update_id()));
 //!         next(req).await
 //!     })
 //!     .on_message(|o| o.register(Handler::new(log_request)));

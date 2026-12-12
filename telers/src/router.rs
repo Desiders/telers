@@ -66,10 +66,12 @@
 //!     Ok(())
 //! }
 //!
-//! let orders: Router = Router::new("orders")
-//!     .on_callback_query(|o| o.register(Handler::new(confirm)));
+//! let orders: Router =
+//!     Router::new("orders").on_callback_query(|o| o.register(Handler::new(confirm)));
 //! let router = Router::new("main").include_router(orders);
-//! assert!(router.resolve_used_update_types().contains("callback_query"));
+//! assert!(router
+//!     .resolve_used_update_types()
+//!     .contains("callback_query"));
 //! ```
 //!
 //! # Error handling
@@ -84,7 +86,10 @@
 //!
 //! ```rust
 //! use telers::{
-//!     errors::{EventError, EventErrorKind}, filters::ErrorType, prelude::*, CommandArgsError,
+//!     errors::{EventError, EventErrorKind},
+//!     filters::ErrorType,
+//!     prelude::*,
+//!     CommandArgsError,
 //! };
 //!
 //! async fn bad_args(
@@ -99,7 +104,9 @@
 //! let router: Router = Router::new("main").on_error(|observer| {
 //!     observer
 //!         .register(Handler::new(bad_args).filter(ErrorType::<CommandArgsError>::new()))
-//!         .register(Handler::new(|err: EventErrorKind| async move { eprintln!("{err}") }))
+//!         .register(Handler::new(|err: EventErrorKind| async move {
+//!             eprintln!("{err}")
+//!         }))
 //! });
 //! ```
 //!
@@ -113,7 +120,10 @@
 //! children, and stop on the first error. See [shutdown signals](crate::dispatcher#startup-and-shutdown).
 //!
 //! ```rust
-//! use telers::{event::simple::{Handler, HandlerResult}, Router};
+//! use telers::{
+//!     event::simple::{Handler, HandlerResult},
+//!     Router,
+//! };
 //!
 //! async fn log_status(status: &str) -> HandlerResult {
 //!     println!("{status}");

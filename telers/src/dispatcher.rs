@@ -370,7 +370,8 @@ impl<Client, Propagator, Backoff> Dispatcher<Client, Propagator, Backoff> {
     ///
     /// ```rust
     /// use telers::{
-    ///     event::bases::PropagateEventResult, prelude::*,
+    ///     event::bases::PropagateEventResult,
+    ///     prelude::*,
     ///     types::{ChatPrivate, MessageText, UpdateMessage},
     /// };
     ///
@@ -387,7 +388,10 @@ impl<Client, Propagator, Backoff> Dispatcher<Client, Propagator, Backoff> {
     ///     let update = Update::Message(UpdateMessage::new(1, message));
     ///
     ///     let response = dispatcher.feed_update(bot, update.into()).await.unwrap();
-    ///     assert!(matches!(response.propagate_result, PropagateEventResult::Handled(_)));
+    ///     assert!(matches!(
+    ///         response.propagate_result,
+    ///         PropagateEventResult::Handled(_)
+    ///     ));
     /// }
     /// ```
     ///

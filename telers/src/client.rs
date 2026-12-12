@@ -9,7 +9,8 @@
 //! #[tokio::main(flavor = "current_thread")]
 //! async fn main() -> Result<(), telers::errors::SessionErrorKind> {
 //!     let bot = Bot::from_env();
-//!     bot.send(SendMessage::new("Build finished").chat_id("@my_channel")).await?;
+//!     bot.send(SendMessage::new("Build finished").chat_id("@my_channel"))
+//!         .await?;
 //!     Ok(())
 //! }
 //! ```

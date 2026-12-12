@@ -99,9 +99,7 @@ impl SelectAction {
 ///     .items_getter(|_data| ["apple", "pear", "plum"])
 ///     .item_renderer(|item, _data| item.to_owned())
 ///     .id_getter(|item| item)
-///     .action(|payload: String| async move {
-///         ButtonAction::set_dialog_value("fruit", payload)
-///     })
+///     .action(|payload: String| async move { ButtonAction::set_dialog_value("fruit", payload) })
 ///     .build();
 /// ```
 #[derive(Clone)]
