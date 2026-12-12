@@ -153,7 +153,7 @@ pub fn dialog() -> impl Dialog {
 | Control visibility and style | `WhenCondition`, `ButtonStyle`, `ButtonAppearance` |
 | Collect selections | `Select`, `Checkbox`, `Counter`, `Radio`, `Multiselect`, `Toggle`, `TimeSelect`, `Calendar` |
 | Page through content | `ScrollingGroup`, `ScrollingText`, `NumberedPager`, standalone page buttons, `StubScroll`, `sync_scroll` |
-| Handle input | `MessageInput`, `TextInput` with a custom parser, `CombinedInput` with async filters, `ForceReply` |
+| Handle input | `MessageInput`, `TextInput` with a custom parser, `MultiInput` with async filters, `ForceReply` |
 | Request a reply | `ReplyKeyboard`, `ReplyButton`, `ReplyKeyboardRemove`, `RequestContact`, `RequestLocation`, `RequestPoll` |
 | Send media and previews | `StaticMedia`, `DynamicMedia`, `MediaScroll`, `LinkPreview` |
 

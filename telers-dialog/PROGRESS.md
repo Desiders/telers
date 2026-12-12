@@ -19,7 +19,7 @@ The reference is [aiogram-dialog at 0831da4](https://github.com/Tishka17/aiogram
 | `dialog.py`, `window.py` | Dialog and window builders accept async functions directly with `.getter(handler)`. Dialog getters run first. Rendering and callbacks use fresh derived data without persisting it. Start, close and child-result hooks can use a borrowed `DialogControl`. |
 | `manager/manager.py`, `manager/bg_manager.py`, `context/storage.py` | `for_stack` selects a stack. `background` pins a job to the current intent. `background_for_stack` can start another dialog. Each operation takes the FSM lock before checking access, the active intent and its destination. |
 | `widgets/kbd/list_group.py`, `widgets/kbd/pager.py` | `ListGroup` repeats a nested keyboard with separate item state and pagination. Removed items, hidden pages and stale callbacks are ignored. `KeyboardGroup` combines rows. |
-| `widgets/text`, `widgets/input` | `FormatText` supports nested fields and escaped braces. `Text::when` and `FirstText` handle conditional content. `CombinedInput` tries filtered inputs in order. Filters and message handlers share `MessageInputContext`. `TextInput` supports custom parsers. |
+| `widgets/text`, `widgets/input` | `FormatText` supports nested fields and escaped braces. `Text::when` and `FirstText` handle conditional content. `MultiInput` tries filtered inputs in order. Apply `.filter(predicate)` to one input or the whole group. Filters and message handlers share `MessageInputContext`. `TextInput` supports custom parsers. |
 | `widgets/kbd`, `widgets/style` | Selections, counters and time pickers support state-change hooks. `ButtonAppearance` combines dynamic styles and emoji. Calendar and pager callbacks respect current bounds. |
 | `widgets/markup/reply_keyboard.py` | `ReplyKeyboard` builds native rows with plain text and request buttons. `MessageInput` receives Telegram messages. `ReplyKeyboardRemove` removes the keyboard explicitly. |
 | `manager/message_manager.py`, `widgets/media` | Voice messages, stickers, video notes and dice use their own send methods. Message reuse accounts for chat, topic, business connection, parse mode and media options. Deleted or uneditable messages can be replaced. |
@@ -41,7 +41,7 @@ All feature groups above have a runnable example. The progress job uses a named 
 
 ## Validation
 
-- Both `cargo test -p telers-dialog --all-features` and `cargo test -p telers-dialog --features template` pass 451 unit tests and 18 rustdoc examples each.
+- Both `cargo test -p telers-dialog --all-features` and `cargo test -p telers-dialog --features template` pass 453 unit tests and 18 rustdoc examples each.
 - The `dialogs_mega` registry test passes with default Serde and with `--no-default-features --features deser`.
 - `cargo check -p telers-dialog --all-features` and the all-features rustdoc build pass. Clippy passes with warnings denied for both packages and all targets using `--no-deps`. The core `telers` crate emits an existing unreachable-call warning in `command.rs`.
 - Telegram requests are checked with a mock session. Live bot polling was not exercised.

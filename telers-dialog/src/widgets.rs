@@ -9,7 +9,7 @@
 //! | Collect a date, time or number | [`Calendar`], [`TimeSelect`], [`Counter`] |
 //! | Repeat a keyboard for each item | [`ListGroup`] |
 //! | Offer reply buttons or remove them | [`ReplyKeyboard`], [`ReplyKeyboardRemove`] |
-//! | Read and filter messages | [`TextInput`], [`MessageInput`], [`CombinedInput`] |
+//! | Read and filter messages | [`TextInput`], [`MessageInput`], [`MultiInput`] |
 //! | Request contact details or a location | [`RequestContact`], [`RequestLocation`] |
 //! | Show a photo or other media | [`StaticMedia`], [`DynamicMedia`] |
 //!
@@ -36,13 +36,12 @@ pub mod media;
 mod text;
 mod widget;
 
-pub(super) use input::MultiInput;
 pub(crate) use kbd::callback_intent_id;
 pub(super) use kbd::MultiKeyboard;
 pub(crate) use widget::ensure_widgets;
 
 pub use input::{
-    CombinedInput, FilteredInput, Input, InputFilter, MessageInput, MessageInputContext, TextInput,
+    FilteredInput, Input, MessageInput, MessageInputContext, MultiInput, TextInput,
     TextInputContext,
 };
 pub use kbd::{

@@ -16,18 +16,16 @@
 //! [`FromStr`]: std::str::FromStr
 
 mod base;
-mod combined;
 mod filter;
 mod message;
+mod multi;
 mod text;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use base::MultiInput;
-
 pub use base::Input;
-pub use combined::CombinedInput;
-pub use filter::{FilteredInput, InputFilter};
+pub use filter::FilteredInput;
 pub use message::{MessageInput, MessageInputContext};
+pub use multi::{MultiInput, MultiInputBuilder};
 pub use text::{TextInput, TextInputContext};

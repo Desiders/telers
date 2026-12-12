@@ -3,9 +3,9 @@
 use telers_dialog::{
     entities::{DataMap, RenderContext},
     widgets::{
-        input, keyboard, text, Button, ButtonAction, ButtonAppearance, ButtonStyle, CombinedInput,
-        FirstText, FnText, FormatText, InlineKeyboard, Input, InputFilter, MessageInputContext,
-        MultiText, Select, Text, TextInput, WhenCondition,
+        input, keyboard, text, Button, ButtonAction, ButtonAppearance, ButtonStyle, FirstText,
+        FnText, FormatText, InlineKeyboard, Input, MessageInputContext, MultiInput, MultiText,
+        Select, Text, TextInput, WhenCondition,
     },
     window, Dialog,
 };
@@ -113,14 +113,14 @@ pub fn dialog() -> impl Dialog {
                     .build(),
             ),
             input(
-                CombinedInput::builder()
+                MultiInput::builder()
                     .input(
                         TextInput::builder("age")
                             .on_success(|_ctx, age: u32| async move {
                                 ButtonAction::set_dialog_value("age", age)
                             })
                             .build()
-                            .filter(InputFilter::new(is_number)),
+                            .filter(is_number),
                     )
                     .input(
                         TextInput::builder_with_parser("nickname", parse_nickname)
@@ -129,8 +129,8 @@ pub fn dialog() -> impl Dialog {
                             })
                             .build(),
                     )
-                    .filter(InputFilter::new(is_plain_text))
-                    .build(),
+                    .build()
+                    .filter(is_plain_text),
             ),
         ],
     )])

@@ -1,7 +1,4 @@
-use super::{
-    CombinedInput, Input, InputFilter, MessageInput, MessageInputContext, TextInput,
-    TextInputContext,
-};
+use super::{Input, MessageInput, MessageInputContext, MultiInput, TextInput, TextInputContext};
 use crate::{entities::Context, widgets::ButtonAction};
 use telers::{
     serialization::{json, Value},
@@ -194,9 +191,7 @@ async fn input_filter_rejects_before_handler_and_allows_matching_messages() {
         assert_eq!(message.text.as_ref(), "accepted");
         ButtonAction::noop()
     })
-    .filter(InputFilter::new(|ctx: MessageInputContext| async move {
-        ctx.message.text() == Some("accepted")
-    }));
+    .filter(|ctx: MessageInputContext| async move { ctx.message.text() == Some("accepted") });
     let ctx = Context::new("", "state", json!(null));
 
     assert!(input
@@ -217,11 +212,11 @@ async fn input_filter_can_read_persisted_data_before_parsing() {
             panic!("filtered parser called")
         })
         .build()
-        .filter(InputFilter::new(|ctx: MessageInputContext| async move {
+        .filter(|ctx: MessageInputContext| async move {
             ctx.context
                 .dialog_value_as::<bool>("enabled")
                 .unwrap_or(false)
-        }));
+        });
     let ctx = Context::new("", "state", json!(null));
 
     assert!(input
@@ -231,11 +226,10 @@ async fn input_filter_can_read_persisted_data_before_parsing() {
 }
 
 #[tokio::test]
-async fn combined_input_falls_through_filtered_children_and_stops_after_first_match() {
-    let input = CombinedInput::builder()
+async fn multi_input_falls_through_filtered_children_and_stops_after_first_match() {
+    let input = MultiInput::builder()
         .input(
-            MessageInput::new(store_message_name)
-                .filter(InputFilter::new(|_: MessageInputContext| async { false })),
+            MessageInput::new(store_message_name).filter(|_: MessageInputContext| async { false }),
         )
         .input(TextInput::builder("age").on_success(store_age).build())
         .input(MessageInput::new(
@@ -258,13 +252,13 @@ async fn combined_input_falls_through_filtered_children_and_stops_after_first_ma
 }
 
 #[tokio::test]
-async fn combined_input_can_filter_the_entire_group() {
-    let input = CombinedInput::builder()
+async fn multi_input_can_filter_the_entire_group() {
+    let input = MultiInput::builder()
         .input(MessageInput::new(
             |_: MessageInputContext, _: MessageText| async move { panic!("group handler called") },
         ))
-        .filter(InputFilter::new(|_: MessageInputContext| async { false }))
-        .build();
+        .build()
+        .filter(|_: MessageInputContext| async { false });
 
     assert!(input
         .handle_message(
@@ -276,8 +270,8 @@ async fn combined_input_can_filter_the_entire_group() {
 }
 
 #[tokio::test]
-async fn combined_input_accepts_fallback_after_unhandled_parse_error() {
-    let input = CombinedInput::builder()
+async fn multi_input_accepts_fallback_after_unhandled_parse_error() {
+    let input = MultiInput::builder()
         .input(TextInput::builder("age").on_success(store_age).build())
         .input(MessageInput::new(store_message_name))
         .build();
@@ -297,8 +291,8 @@ async fn combined_input_accepts_fallback_after_unhandled_parse_error() {
 }
 
 #[tokio::test]
-async fn combined_input_empty_group_does_not_claim_messages() {
-    assert!(CombinedInput::builder()
+async fn multi_input_empty_group_does_not_claim_messages() {
+    assert!(MultiInput::builder()
         .build()
         .handle_message(
             &Context::new("", "state", json!(null)),
