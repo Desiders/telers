@@ -82,6 +82,27 @@ impl IntoWindow for Arc<dyn Window> {
     }
 }
 
+/// Build one dialog screen from a state name and [widgets](crate::widgets).
+///
+/// Use `on_process_result` for a [child dialog's result](crate::ResultContext)
+/// specific to this window. It runs if the [dialog](fn@crate::dialog)
+/// has no result handler or its handler returns `None`.
+///
+/// # Example
+///
+/// ```rust
+/// use telers_dialog::{
+///     widgets::{text, ButtonAction},
+///     window, ResultContext,
+/// };
+///
+/// async fn handle_result(ctx: ResultContext) -> Option<ButtonAction> {
+///     let selection = ctx.result_value("item")?;
+///     Some(ButtonAction::set_dialog_value("chosen", selection.clone()))
+/// }
+///
+/// let w = window("select_parent", [text("Select an item")]).on_process_result(handle_result);
+/// ```
 #[must_use]
 pub fn window(
     state: impl Into<String>,
@@ -158,20 +179,6 @@ impl WindowImpl {
     ///
     /// The handler receives a [`ResultContext`] with access to the parent context,
     /// child start data, and result data.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use telers_dialog::{window, widgets::{text, ButtonAction}, ResultContext};
-    ///
-    /// async fn handle_result(ctx: ResultContext) -> Option<ButtonAction> {
-    ///     let selection = ctx.result_value("item")?;
-    ///     Some(ButtonAction::set_dialog_value("chosen", selection.clone()))
-    /// }
-    ///
-    /// let w = window("select_parent", [text("Select an item")])
-    ///     .on_process_result(handle_result);
-    /// ```
     #[must_use]
     pub fn on_process_result<F>(mut self, handler: F) -> Self
     where

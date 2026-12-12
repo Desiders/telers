@@ -1,204 +1,145 @@
-//! Router combines all event observers.
+//! Route updates to handlers in registration order.
 //!
-//! Each event observer is a special unit that handles a specific event type.
-//! There are two types of event observers.
+//! Use [`Router::on_message`] for new messages, [`Router::on_callback_query`]
+//! for inline button clicks, or another `on_*` method for the update you need.
+//! Each one configures an [observer](crate::event::telegram::Observer).
+//! The handler's [arguments](crate::extractor) select the data it receives.
 //!
-//! # Simple observer
+//! # Put specific handlers first
 //!
-//! [`Simple observer`] handles simple events like startup and shutdown.
-//! When you register a handler in this observer,
-//! you specify the arguments that are passed to the handler when the event is triggered.
-//! The return type of a handler is [`Result<(), HandlerError>`].
-//! When the observer is triggered, it calls all handlers in order of registration
-//! and stops if one of them returns an error.
+//! A handler returning `Ok(())` finishes routing. Put a fallback **last** so
+//! it only sees messages that earlier handlers leave unhandled.
 //!
-//! Registration of handlers looks like this:
+//! ```rust
+//! use telers::{filters::Command, prelude::*};
+//!
+//! async fn ping(bot: Bot, message: Message) -> HandlerResult<()> {
+//!     bot.send(message.reply("Pong!")).await?;
+//!     Ok(())
+//! }
+//!
+//! async fn help(bot: Bot, message: Message) -> HandlerResult<()> {
+//!     bot.send(message.answer("Try /ping")).await?;
+//!     Ok(())
+//! }
+//!
+//! let router: Router = Router::new("main").on_message(|observer| {
+//!     observer
+//!         .register(Handler::new(ping).filter(Command::one("ping")))
+//!         .register(Handler::new(help))
+//! });
+//! ```
+//!
+//! # How routing works
+//!
+//! 1. The router runs its [`on_update`](Router::on_update) observer first.
+//!    A handler that finishes here consumes the update before `on_message` or
+//!    any other event-specific observer can see it.
+//! 2. The event-specific observer checks its common [filters](crate::filters),
+//!    then each handler's filters. A failed match skips that handler.
+//! 3. If the event is still unhandled, the router tries its [child routers](Router::include_router)
+//!    in order. A fallback on the parent can therefore hide every child.
+//!
+//! To control what runs next, return [`HandlerResult`](crate::event::telegram::HandlerResult)
+//! with an [`EventReturn`](crate::event::EventReturn).
+//!
+//! | Return | Effect |
+//! | --- | --- |
+//! | [`finish_event()`](crate::event::finish_event) | Stop routing, like `Ok(())` in `HandlerResult<()>`. |
+//! | [`skip_event()`](crate::event::skip_event) | Try the next handler and its filters. |
+//! | [`cancel_event()`](crate::event::cancel_event) | Skip this observer and its subtree. The parent can try the next child. |
+//!
+//! Rejecting an observer's common filter has the same routing effect as cancelling.
+//! On the special `on_update` observer, both still allow event-specific routing.
+//!
+//! # Nested routers
+//!
+//! Group related handlers into a router, then attach it with [`Router::include_router`].
+//! Parent [inner middleware](crate::middlewares) runs before the child's for the
+//! same observer. Changes to the request in an unhandled child stay in that branch.
+//!
+//! ```rust
+//! use telers::prelude::*;
+//!
+//! async fn confirm(bot: Bot, query: CallbackQuery) -> HandlerResult<()> {
+//!     bot.send(query.answer().text("Confirmed")).await?;
+//!     Ok(())
+//! }
+//!
+//! let orders: Router =
+//!     Router::new("orders").on_callback_query(|o| o.register(Handler::new(confirm)));
+//! let router = Router::new("main").include_router(orders);
+//! assert!(router
+//!     .resolve_used_update_types()
+//!     .contains("callback_query"));
+//! ```
+//!
+//! # Error handling
+//!
+//! [`Router::on_error`] receives failures from filters, middleware, argument
+//! extraction and handlers. Routing starts at the main router after outer
+//! middleware cleanup, with the original update and the error available together.
+//!
+//! Pair [`ErrorType<E>`](crate::filters::ErrorType) with
+//! [`EventError<E>`](crate::errors::EventError) for a specific error.
+//! Take [`EventErrorKind`] to handle any error.
+//!
+//! ```rust
+//! use telers::{
+//!     errors::{EventError, EventErrorKind},
+//!     filters::ErrorType,
+//!     prelude::*,
+//!     CommandArgsError,
+//! };
+//!
+//! async fn bad_args(
+//!     bot: Bot,
+//!     message: Message,
+//!     EventError(err): EventError<CommandArgsError>,
+//! ) -> HandlerResult<()> {
+//!     bot.send(message.reply(err.to_string())).await?;
+//!     Ok(())
+//! }
+//!
+//! let router: Router = Router::new("main").on_error(|observer| {
+//!     observer
+//!         .register(Handler::new(bad_args).filter(ErrorType::<CommandArgsError>::new()))
+//!         .register(Handler::new(|err: EventErrorKind| async move {
+//!             eprintln!("{err}")
+//!         }))
+//! });
+//! ```
+//!
+//! Finishing an error handler replaces the failed result. An unhandled error
+//! keeps its original result. Errors from error handlers are never routed again.
+//!
+//! # Startup and shutdown
+//!
+//! Use [simple handlers](crate::event::simple) for lifecycle events.
+//! Supply their arguments at registration. They run in order, parent before
+//! children, and stop on the first error. See [shutdown signals](crate::dispatcher#startup-and-shutdown).
+//!
 //! ```rust
 //! use telers::{
 //!     event::simple::{Handler, HandlerResult},
 //!     Router,
 //! };
 //!
-//! async fn on_startup(message: &str) -> HandlerResult {
-//!     todo!()
+//! async fn log_status(status: &str) -> HandlerResult {
+//!     println!("{status}");
+//!     Ok(())
 //! }
 //!
-//! async fn on_shutdown(message: &str) -> HandlerResult {
-//!     todo!()
-//! }
-//!
-//! #[tokio::main(flavor = "current_thread")]
-//! async fn main() {
-//!     let router: Router = Router::new("example")
-//!         .on_startup(|observer| observer.register(Handler::new(on_startup, ("Hello, world!",))))
-//!         .on_shutdown(|observer| {
-//!             observer.register(Handler::new(on_shutdown, ("Goodbye, world!",)))
-//!         });
-//! }
-//! ```
-//!
-//! # Telegram observer
-//!
-//! [`Telegram observer`] handles Telegram events like messages, callback queries, polls and all other event types.
-//! You can register a handler with any arguments that implement the [`Extractor`] trait,
-//! see the [`extractors module`] for more details.
-//! The return type of a handler is [`Result<EventReturn, HandlerError>`],
-//! where [`EventReturn`] is a special enum that controls propagation of the event (see below).
-//! During router propagation, outer middlewares surround the observer,
-//! which checks handlers in order of registration.
-//! It calls the filters of each handler and skips the handler if any of them returns `false`.
-//! If the handler passes the filters, the observer calls inner middlewares with the handler at the end of the chain.
-//! By default, the first handler that passes the filters stops the propagation of the event,
-//! so other handlers aren't called, but you can change this behaviour by returning another variant of [`EventReturn`].
-//!
-//! Registration of handlers looks like this:
-//! ```rust
-//! use telers::{
-//!     event::telegram::{Handler, HandlerResult},
-//!     types::{CallbackQuery, Message},
-//!     Router,
-//! };
-//!
-//! async fn on_message(message: Message) -> HandlerResult {
-//!     todo!()
-//! }
-//!
-//! async fn on_callback_query(callback_query: CallbackQuery) -> HandlerResult {
-//!     todo!()
-//! }
-//!
-//! #[tokio::main(flavor = "current_thread")]
-//! async fn main() {
-//!     let router: Router = Router::new("example")
-//!         .on_message(|observer| observer.register(Handler::new(on_message)))
-//!         .on_callback_query(|observer| observer.register(Handler::new(on_callback_query)));
-//! }
+//! let router: Router = Router::new("main")
+//!     .on_startup(|o| o.register(Handler::new(log_status, ("Starting",))))
+//!     .on_shutdown(|o| o.register(Handler::new(log_status, ("Stopping",))));
 //! ```
 //!
 //! # Routing diagnostics
 //!
-//! Enable `telers::routing=trace` in your tracing subscriber to see router and observer names,
-//! handler outcomes, rejected filters, and middleware that stops processing. Routine success
-//! messages are omitted. `next_started=false` means the middleware did not run its continuation.
-//!
-//! # Nested routers
-//!
-//! Routers can be nested, so you can create a tree of routers using the [`Router::include_router`] method.
-//! Inner middlewares of the parent router are registered to the sub router and its sub routers
-//! in the order of registration.
-//! Parent middlewares are registered at the top of the stack, so they are called first.
-//!
-//! [`OuterMiddlewaresConfig`] and [`InnerMiddlewaresConfig`] configure outer and inner middlewares, respectively,
-//! or use [`OuterMiddlewaresConfigBuilder`] and [`InnerMiddlewaresConfigBuilder`] to create a config step by step.
-//! [`OuterMiddlewaresConfig::default`] and [`InnerMiddlewaresConfig::default`] create a default config
-//! with [`LoggingMiddleware`] to log all incoming updates and [`UserContextMiddleware`] to set up the user context.
-//! All config middlewares are registered in the order of registration and before other middlewares.
-//!
-//! # How routing works
-//!
-//! You can propagate an event with the [`PropagateEvent::propagate_event`], [`PropagateEvent::propagate_update_event`],
-//! [`PropagateEvent::propagate_error_event`], [`PropagateEvent::emit_startup`] and [`PropagateEvent::emit_shutdown`] methods of [`Router`],
-//! but it's better to use a [`Dispatcher`] that does it for you.
-//!
-//! Each router runs its `update` observer before the event-specific observer (`Message`,
-//! `CallbackQuery`, etc.). Observers check common filters, then handlers and their filters
-//! in registration order. Each matching handler runs inside its inner middleware chain.
-//! If the observer leaves the event unhandled, routing continues through child routers in registration order.
-//!
-//! Outer middlewares call [`OuterNext`](crate::middlewares::OuterNext) to run the rest of the chain,
-//! and can inspect the result or run cleanup after it returns. Update outer middlewares surround
-//! both the update observer and subsequent typed routing. Typed outer middlewares surround
-//! their observer and child routers; error outer middlewares surround error observers and child error routing.
-//! Returning a [`Response`] without calling `next` short-circuits that work.
-//! [`PropagateEventResult::Rejected`] stops propagation, while [`PropagateEventResult::Unhandled`]
-//! lets the parent try its next child. Request changes from an unhandled child stay within that branch.
-//!
-//! Inner middlewares and handlers control processing with [`EventReturn`]:
-//! * [`EventReturn::Finish`] finishes event propagation;
-//! * [`EventReturn::Skip`] tries the next handler with a new inner middleware chain;
-//! * [`EventReturn::Cancel`] skips the current router's subtree and lets its parent try the next child.
-//!
-//! A rejected common filter also skips the subtree. For the special `update` observer,
-//! rejection or [`EventReturn::Cancel`] still allows the event-specific observer to run.
-//! Direct [`PropagateEvent::propagate_update_event`] calls run only the current update observer and its middlewares.
-//!
-//! # Error observer
-//!
-//! The `error` observer receives the errors of the other observers.
-//! When the propagation of an update fails, the [`Dispatcher`] propagates the error event
-//! with the same rules as any other event, starting from the main router:
-//! outer middlewares of the `error` observer, its handlers with their filters and inner middlewares, then the sub routers.
-//! Error routing starts after the original outer middleware chain has unwound.
-//! Error routing receives the request returned by failed propagation, including outer cleanup changes.
-//! Data prepared by outer middlewares (for example, by [`UserContextMiddleware`]) is available to the error handlers.
-//! The dispatched errors are:
-//! * an error returned by a handler;
-//! * an error returned by a filter or by an outer or inner middleware;
-//! * an error while extracting the arguments of a handler.
-//!
-//! The error is available as [`EventErrorKind`] argument of the handlers, or downcast to a type as [`EventError`]
-//! (filters and middlewares can get it from [`Extensions`] of the request),
-//! and the update that caused the error is still the update of the request,
-//! so the usual arguments and filters (for example, [`Message`] and [`Command`]) work as in the other observers.
-//! [`ErrorType`] and [`ErrorMessage`] filters check the type and the text of the error.
-//!
-//! If a handler of the `error` observer finishes, its response replaces the failed one.
-//! If no handler handles the error, the result of the propagation stays as it was.
-//! An error returned by a handler of the `error` observer isn't dispatched again.
-//! The `error` observer isn't an update type, so [`Router::resolve_used_update_types`] skips it.
-//!
-//! Registration of error handlers looks like this:
-//! ```rust
-//! use telers::{
-//!     errors::{EventError, EventErrorKind},
-//!     event::telegram::{Handler, HandlerResult},
-//!     filters::ErrorType,
-//!     types::Message,
-//!     Router,
-//! };
-//!
-//! #[derive(Debug, Clone, thiserror::Error)]
-//! #[error("Invalid age")]
-//! struct InvalidAge;
-//!
-//! async fn on_invalid_age(
-//!     message: Message,
-//!     EventError(err): EventError<InvalidAge>,
-//! ) -> HandlerResult {
-//!     todo!()
-//! }
-//!
-//! async fn on_error(err: EventErrorKind) -> HandlerResult {
-//!     todo!()
-//! }
-//!
-//! #[tokio::main(flavor = "current_thread")]
-//! async fn main() {
-//!     let router: Router = Router::new("example").on_error(|observer| {
-//!         observer
-//!             .register(Handler::new(on_invalid_age).filter(ErrorType::<InvalidAge>::new()))
-//!             .register(Handler::new(on_error))
-//!     });
-//! }
-//! ```
-//!
-//! [`Simple observer`]: SimpleObserver
-//! [`Telegram observer`]: TelegramObserver
-//! [`Dispatcher`]: telers::dispatcher::Dispatcher
-//! [`Extractor`]: telers::Extractor
-//! [`extractors module`]: telers::extractor
-//! [`Router::include_router`]: Router#method.include_router
-//! [`Router::resolve_used_update_types`]: Router#method.resolve_used_update_types
-//! [`EventError`]: telers::errors::EventError
-//! [`Extensions`]: telers::Extensions
-//! [`Message`]: telers::types::Message
-//! [`Command`]: telers::filters::Command
-//! [`ErrorType`]: telers::filters::ErrorType
-//! [`ErrorMessage`]: telers::filters::ErrorMessage
-//! [`EventReturn`]: crate::event::EventReturn
-//! [`EventReturn::Finish`]: crate::event::EventReturn::Finish
-//! [`EventReturn::Skip`]: crate::event::EventReturn::Skip
-//! [`EventReturn::Cancel`]: crate::event::EventReturn::Cancel
+//! Enable `telers::routing=trace` in your tracing subscriber to see router
+//! and observer names, handler outcomes, rejected filters and middleware that
+//! stops processing. `next_started=false` means the middleware did not call its continuation.
 
 use crate::{
     client::Reqwest,
@@ -410,36 +351,22 @@ pub trait PropagateEvent<Client>: Clone + Send + Sync + 'static {
 
 macro_rules! define_router_struct {
     ($(($variant:ident, $observer:ident)),+ $(,)?) => {
-        /// Router combines all event observers.
+        /// Group handlers by event type and combine them into a [routing tree](crate::router).
         ///
-        /// Each event observer is a special unit that handles a specific event type.
-        /// There are two types of event observers: the [`simple observer`](SimpleObserver)
-        /// for events like startup and shutdown, and the [`Telegram observer`](TelegramObserver)
-        /// for Telegram events like messages, callback queries and polls.
-        /// See the [module docs](self) for details on observers and how routing works.
+        /// Register specific handlers before fallbacks. Pass this router to
+        /// [`Dispatcher::from_router`](crate::Dispatcher::from_router) for polling,
+        /// or use [`configure_default`](Self::configure_default) with a custom dispatcher.
         ///
-        /// Registration of handlers looks like this:
         /// ```rust
-        /// use telers::{
-        ///     types::{CallbackQuery, Message},
-        ///     event::telegram::{HandlerResult, Handler},
-        ///     Router,
-        /// };
+        /// use telers::prelude::*;
         ///
-        /// async fn on_message(message: Message) -> HandlerResult {
-        ///     todo!()
+        /// async fn greet(bot: Bot, message: Message) -> HandlerResult<()> {
+        ///     bot.send(message.answer("Welcome!")).await?;
+        ///     Ok(())
         /// }
         ///
-        /// async fn on_callback_query(callback_query: CallbackQuery) -> HandlerResult {
-        ///     todo!()
-        /// }
-        ///
-        /// #[tokio::main(flavor = "current_thread")]
-        /// async fn main() {
-        ///     let router: Router = Router::new("example")
-        ///         .on_message(|observer| observer.register(Handler::new(on_message)))
-        ///         .on_callback_query(|observer| observer.register(Handler::new(on_callback_query)));
-        /// }
+        /// let router: Router = Router::new("main")
+        ///     .on_message(|o| o.register(Handler::new(greet)));
         /// ```
         pub struct Router<Client = Reqwest> {
             name: &'static str,
@@ -656,38 +583,13 @@ impl<Client> Router<Client> {
 }
 
 impl<Client> Router<Client> {
-    /// Configures the current [`Router`] instance using the provided middlewares configuration
+    /// Apply a [middleware configuration](Config) to this routing tree.
     ///
-    /// This method performs the following steps:
-    /// 1. **Register Inner Middlewares to Sub Routers:**
-    ///    For each observer field (e.g., `message`, `edited_message`, etc.), it iterates through
-    ///    all sub-routers contained in `self.sub_routers` and registers each inner middleware
-    ///    from the router's field into the corresponding field of the sub-router. This is done by
-    ///    cloning the inner middleware list and then, for each middleware, calling
-    ///    `register_boxed_at_position` with the appropriate index.
+    /// Configured outer middleware wraps the root. Configured inner middleware
+    /// runs on each router before any inner middleware registered on the observer.
+    /// Child routers inherit their parent's inner middleware in registration order.
     ///
-    /// 2. **Register Middlewares from the Configuration:**
-    ///    For each observer field, the method registers:
-    ///      - **Outer Middlewares:** Iterates over the middlewares defined in `config.outer_middlewares`
-    ///        for that observer, cloning each middleware and registering it in the router's
-    ///        corresponding `outer_middlewares` field.
-    ///      - **Inner Middlewares:** Similarly, it iterates over the middlewares defined in
-    ///        `config.inner_middlewares` and registers them in the router's `inner_middlewares` field.
-    ///
-    /// 3. **Reset the Outer Middlewares in the Configuration:**
-    ///    Since the outer middlewares from the configuration have been applied to the router,
-    ///    the configuration’s `outer_middlewares` is reset to a new, empty instance.
-    ///
-    /// 4. **Recursively Configure Sub Routers and Build the Final Router:**
-    ///    Each sub-router is recursively configured by calling `configure` on it with a cloned
-    ///    copy of the configuration. Finally, a new [`Configured`] instance is created,
-    ///    incorporating all the updated fields and middleware registrations.
-    ///
-    /// # Parameters
-    /// - `config`: A configuration that contains default outer and inner middlewares.
-    ///
-    /// # Returns
-    /// A fully configured router instance ([`Configured`]) with all middleware registrations applied.
+    /// For the built-in configuration, use [`Self::configure_default`].
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn configure(mut self, mut config: Config<Client>) -> Configured<Client> {
@@ -741,9 +643,8 @@ impl<Client> Router<Client> {
         with_telegram_observer_variants!(router_constructor)
     }
 
-    /// Configures the current [`Router`] instance using default middlewares configuration
-    /// # Docs
-    /// More info about configuration process read in [`Self::configure`] method
+    /// Enable [`UserContext`](crate::middlewares::outer::UserContext) for updates
+    /// and [`Logging`](crate::middlewares::inner::Logging) for matched handlers.
     #[must_use]
     pub fn configure_default(self) -> Configured<Client>
     where

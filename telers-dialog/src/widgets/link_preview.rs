@@ -53,7 +53,7 @@ pub trait LinkPreviewWidget: Send + Sync + 'static {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::LinkPreview;
 ///
 /// let preview = LinkPreview::builder()

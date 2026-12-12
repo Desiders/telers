@@ -13,7 +13,7 @@ use crate::entities::{Context, DataMap, RenderContext};
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::{Button, InlineKeyboard};
 ///
 /// let kbd = InlineKeyboard::builder()

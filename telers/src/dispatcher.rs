@@ -1,95 +1,47 @@
-//! [`Dispatcher`] is the main part of the library, which contains functionality for handling updates and dispatching them to the router.
-//! Use [`Dispatcher::from_router`] for one bot with subscriptions inferred from its router,
-//! or [`Builder`] for custom configuration.
+//! Receive updates and send them through a [router](crate::router).
 //!
-//! Components of the dispatcher:
-//! * [`Bot`]:
-//!   Bot is used for sending requests to the Telegram API and receiving updates from the Telegram API.
-//!   Usually you need only one bot and one dispatcher, but you can pass multiple bots to the dispatcher
-//!   and it will work with all of them, each with its own polling process.
-//! * `Propagator`:
-//!   Propagator is an abstract component, which is used for propagating events, usually it's a [`Router`].
-//!   The router combines services and observers, propagates events to them and allows creating complex event handling logic.
-//!   See [`router module`] for more information (**recommended**).
-//! * `Polling timeout`:
-//!   Timeout in seconds for long polling.
-//!   By default, it's 30 seconds, but you can change it with [`Builder::polling_timeout`] method.
-//!   Polling sends [`GetUpdates`] request to the Telegram API and will wait for `polling_timeout` seconds.
-//!   If there are no updates, it will send the same request again, as often as you set it in the [`Builder::backoff`] method.
-//! * [`ExponentialBackoff`]:
-//!   Backoff is used for handling server-side errors and network errors (like a connection reset or the Telegram server being down)
-//!   and sets the timeout between requests to the Telegram server.
-//! * `Allowed updates`:
-//!   List the types of updates you want your bot to receive.
-//!   For example, specify `message`, `edited_channel_post`, `callback_query` to only receive updates of these types.
-//!   See [`UpdateType`] for a complete list of available update types.
-//!   By default, all update types except [`ChatMember`] are enabled.
+//! # Long polling
 //!
-//! Dispatcher supports startup and shutdown events.
-//! You can register handlers for these observers (startup and shutdown) in the main router and handle them (see [`router module`]).
-//! When you start long polling with the [`Dispatcher::run_polling`] method, it emits the main router startup event
-//! and shutdown event when polling is stopped by signal (**SIGINT** and **SIGTERM** in Unix; **CTRL-C** and **CTRL-BREAK** in Windows).
-//! Also, you can emit these events manually with [`Dispatcher::emit_startup`] and [`Dispatcher::emit_shutdown`] methods.
-//! See [`Dispatcher::run_polling_without_startup_and_shutdown`] method if you don't need emitting these events.
+//! For one bot, use [`Dispatcher::from_router`]. It subscribes to the update types
+//! handled by the router and its children. Registering an `on_update` **handler**
+//! subscribes to every supported type. An update middleware alone does not.
 //!
-//! Use [`Dispatcher::feed_update`] and [`Dispatcher::feed_update_with_context`] methods for feeding updates to the dispatcher manually.
-//! These methods are useful for testing or if you want to use your own update source.
-//! The second method allows you to pass a [`Context`] with your own data, which will be used in the handlers, middlewares, etc. (see the [`context module`] for more information).
+//! Use [`Dispatcher::builder`] to share a router across [multiple bots](Builder::bots),
+//! supply [application data](crate::extensions) or choose subscriptions yourself.
+//! The builder starts with an empty subscription list. To infer it, collect update types
+//! **before** [configuring the router](Router::configure_default).
 //!
-//! If the propagation of an update fails, the dispatcher propagates the error to the `error` observers of the routers,
-//! see the [`router module`] for how errors are handled.
+//! ```rust
+//! use telers::prelude::*;
 //!
-//! # Examples
-//!
-//! ```
-//! use telers::{
-//!     enums::UpdateType,
-//!     event::telegram::{Handler, HandlerResult},
-//!     types::Message,
-//!     Bot, Dispatcher, Router,
-//! };
-//!
-//! async fn ping_handler(_bot: Bot, message: Message) -> HandlerResult<()> {
-//!     println!("update from chat {}", message.chat().id());
-//!     Ok(())
+//! fn dispatcher(bot: Bot, router: Router) -> Dispatcher {
+//!     let updates = router.resolve_used_update_types();
+//!     Dispatcher::builder()
+//!         .main_router(router.configure_default())
+//!         .bot(bot)
+//!         .allowed_updates(updates)
+//!         .build()
 //! }
-//!
-//! # async fn run() {
-//! let bot = Bot::from_env();
-//!
-//! let router =
-//!     Router::new("main").on_message(|observer| observer.register(Handler::new(ping_handler)));
-//!
-//! Dispatcher::builder()
-//!     .main_router(router.configure_default())
-//!     .bot(bot)
-//!     // Ask Telegram only for the updates the routing tree can handle.
-//!     .allowed_update(UpdateType::Message)
-//!     // Seconds a single `getUpdates` call waits before it returns.
-//!     .polling_timeout(30)
-//!     .build()
-//!     .run_polling()
-//!     .await
-//!     .expect("Polling failed");
-//! # }
 //! ```
 //!
-//! Check out the `examples` directory for usage examples.
+//! Await [`Dispatcher::run_polling`] to start a polling loop per bot.
+//! [`Builder::polling_timeout`] sets how long Telegram waits for updates
+//! (30 seconds by default). [`Builder::backoff`] controls retries after failures.
 //!
-//! [`Router`]: telers::router::Router
-//! [`UpdateType`]: telers::enums::UpdateType
-//! [`ChatMember`]: telers::enums::UpdateType::ChatMember
-//! [`router module`]: telers::router
-//! [`context module`]: telers::context
-//! [`Dispatcher::new`]: Dispatcher#method.new
-//! [`Builder::polling_timeout`]: Builder#method.polling_timeout
-//! [`Builder::backoff`]: Builder#method.backoff
-//! [`Dispatcher::run_polling`]: Dispatcher#method.run_polling
-//! [`Dispatcher::emit_startup`]: Dispatcher#method.emit_startup
-//! [`Dispatcher::emit_shutdown`]: Dispatcher#method.emit_shutdown
-//! [`Dispatcher::run_polling_without_startup_and_shutdown`]: Dispatcher#method.run_polling_without_startup_and_shutdown
-//! [`Dispatcher::feed_update`]: Dispatcher#method.feed_update
-//! [`Dispatcher::feed_update_with_context`]: Dispatcher#method.feed_update_with_context
+//! # Startup and shutdown
+//!
+//! Register [startup and shutdown handlers](crate::router#startup-and-shutdown)
+//! on the router. Polling runs startup handlers first. To run shutdown handlers
+//! on Ctrl+C or Unix SIGTERM, enable `default-signal`. For your own shutdown
+//! future, use [`ServePolling::with_graceful_shutdown`].
+//!
+//! # Other update sources
+//!
+//! - For an Axum webhook, enable `webhooks-axum` and mount `webhooks::axum::get_updates_router`.
+//!   [`Dispatcher::run_no_polling`] runs lifecycle handlers alongside your server.
+//! - For tests or a custom source, pass a bot and an `Arc<Update>` to
+//!   [`Dispatcher::feed_update`]. It runs the router, including its
+//!   [error handlers](crate::router#error-handling), for a single update.
 
 use super::router::{PropagateEvent, Response};
 use crate::{
@@ -123,7 +75,7 @@ const CHANNEL_UPDATES_SIZE: usize = 100;
 /// Default number of seconds a single `getUpdates` call waits before it returns.
 pub const DEFAULT_POLLING_TIMEOUT: i64 = 30;
 
-/// Dispatcher using to dispatch incoming updates to the main router
+/// Routes updates from [long polling](Self::run_polling) or [a custom source](Self::feed_update).
 #[derive(Clone)]
 pub struct Dispatcher<
     Client = Reqwest,
@@ -146,7 +98,7 @@ where
     /// Creates a dispatcher for one bot with the default router configuration.
     ///
     /// Subscriptions are inferred with [`Router::resolve_used_update_types`], including child routers.
-    /// An [`Router::on_update`] handler subscribes to all supported update types.
+    /// A [`Router::on_update`] handler subscribes to all supported update types.
     /// Use [`Self::builder`] for explicit subscriptions or custom configuration.
     #[must_use]
     pub fn from_router(bot: Bot<Client>, router: Router<Client>) -> Self {
@@ -409,7 +361,40 @@ where
 
 impl<Client, Propagator, Backoff> Dispatcher<Client, Propagator, Backoff> {
     /// Main entry point for incoming updates.
-    /// This method will propagate update to the main router.
+    /// Route one update through the same handlers as polling.
+    ///
+    /// # Testing a handler
+    ///
+    /// Build a local update and use a handler that makes no API calls.
+    /// This example checks the result without a bot token or a polling loop.
+    ///
+    /// ```rust
+    /// use telers::{
+    ///     event::bases::PropagateEventResult,
+    ///     prelude::*,
+    ///     types::{ChatPrivate, MessageText, UpdateMessage},
+    /// };
+    ///
+    /// #[tokio::main(flavor = "current_thread")]
+    /// async fn main() {
+    ///     let bot: Bot = Bot::default();
+    ///     let router = Router::new("test").on_message(|o| {
+    ///         o.register(Handler::new(|message: Message| async move {
+    ///             assert_eq!(message.text(), Some("Hello"));
+    ///         }))
+    ///     });
+    ///     let mut dispatcher = Dispatcher::from_router(bot.clone(), router);
+    ///     let message = MessageText::new(1, 0, ChatPrivate::new(42), "Hello");
+    ///     let update = Update::Message(UpdateMessage::new(1, message));
+    ///
+    ///     let response = dispatcher.feed_update(bot, update.into()).await.unwrap();
+    ///     assert!(matches!(
+    ///         response.propagate_result,
+    ///         PropagateEventResult::Handled(_)
+    ///     ));
+    /// }
+    /// ```
+    ///
     /// # Errors
     /// Returns an error when event propagation fails and no error handler handles the error,
     /// or when the propagation of the error event fails.
@@ -645,12 +630,9 @@ impl<Client, Propagator, BackoffType> ServePolling<Client, Propagator, BackoffTy
 
     #[inline]
     #[must_use]
-    /// Stops the polling when the given signal resolves, after the startup and shutdown events
-    /// have been emitted.
+    /// Runs shutdown handlers when `signal` resolves.
     ///
-    /// # Arguments
-    /// * `signal` - Future the polling waits for, the same one
-    ///   [`shutdown_signal`](crate::utils::signal::shutdown_signal) returns.
+    /// Pass your own future or use `telers::utils::shutdown_signal()` with the `signal` feature.
     pub fn with_graceful_shutdown<Signal>(
         self,
         signal: Signal,

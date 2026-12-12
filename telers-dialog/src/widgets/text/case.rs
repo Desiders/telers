@@ -13,7 +13,7 @@ use async_trait::async_trait;
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::Case;
 ///
 /// let case = Case::builder(|data| data.get("plan").is_some())

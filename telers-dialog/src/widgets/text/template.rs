@@ -12,16 +12,15 @@ use crate::entities::DataMap;
 
 /// A text widget that renders Jinja-like templates.
 ///
-/// Templates are rendered using the [`minijinja`] crate, which provides a
-/// subset of Jinja2 syntax.
+/// Enable the `template` feature to use MiniJinja templates.
 ///
 /// Construct via [`TemplateText::builder`], passing the template as the start
-/// argument. A custom [`Environment`] can be supplied with
+/// argument. Customize the MiniJinja environment with
 /// [`TemplateEnvBuilder`].
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::TemplateText;
 ///
 /// let text = TemplateText::builder("Hello, {{ name }}! You have {{ count }} items.").build();

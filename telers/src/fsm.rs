@@ -1,38 +1,80 @@
-//! This module contains the implementations of the finite state machine.
+//! Remember where a conversation left off between updates.
 //!
-//! Finite state machine (FSM) used to represent and control execution flow,
-//! which is a set of states and transitions between them.
+//! A **state** identifies the next step. **Data** holds answers from earlier
+//! steps. Use [`filters::State`](crate::filters::State) to select a handler
+//! and [`FSMContext<S>`](Context) to change the state or read an answer.
 //!
-//! Components of the FSM:
-//! * [`Strategy`]:
-//!   Strategy is a set of rules that determines the data used to identify the object (user, chat, etc.) as a key in the storage.
-//!   For example, if you use [`UserInChat`] strategy, then the user will have the same data and state in all chats,
-//!   but if you use [`Chat`] strategy, then the user will have different data and state in each chat.
-//!   You may also need to distinguish state between different threads in the chat, then you can use [`UserInThread`] strategy
-//!   or use one state in any chats and threads for user using [`GlobalUser`] strategy.
-//!   The default strategy is [`UserInChat`], which is used in most cases.
-//! * [`Storage`]:
-//!   Storage is used to store state and data of the user.
-//!   You can save data in the storage to use it in the next state, for example,
-//!   to ask the user's first name, age, etc. during a registration process and save it in the storage in the last state.
-//!   Be aware, the storage is part of the FSM pattern, so don't use it as a database for data not related to the state machine.
-//!   Storage is a trait, so you can implement it for any database or use one of the ready-made implementations.
-//!   Check out the [`storage module`] for more information about ready-made implementations (`RedisStorage`, `MemoryStorage`, etc.).
-//! * [`Context`]:
-//!   Context is an FSM implementation detail that is used to manage the state and data of the user in the specified storage.
-//!   [`Storage`] trait accepts [`StorageKey`] as a key of the user/chat/thread in the storage to store state and data for it.
-//!   But we don't want to use [`StorageKey`] directly in the code for the sake of convenience,
-//!   so we create a [`StorageKey`] in the [`FSMContext middleware`] and pass it to the [`Context`]
-//!   that wraps the [`StorageKey`] and [`Storage`] to provide a more convenient API to work with the storage.
+//! # Ask a question
 //!
-//! You can check an example of using the FSM in [`examples/fsm`](https://github.com/Desiders/telers/tree/dev-1.x/examples/fsm).
+//! Enable `memory-storage` for this example. The [outer middleware](crate::middlewares::outer::FSMContext)
+//! loads the conversation before filters run. Use the same storage type in
+//! the middleware and handler arguments.
 //!
-//! [`UserInChat`]: Strategy::UserInChat
-//! [`Chat`]: Strategy::Chat
-//! [`GlobalUser`]: Strategy::GlobalUser
-//! [`UserInThread`]: Strategy::UserInThread
-//! [`storage module`]: storage
-//! [`FSMContext middleware`]: telers::middlewares::outer::fsm_context::FSMContext
+//! ```rust
+//! # #[cfg(feature = "memory-storage")]
+//! # {
+//! use telers::{
+//!     enums::MessageType, filters, fsm::MemoryStorage, middlewares::outer, prelude::*,
+//!     types::MessageText, FSMContext, State,
+//! };
+//!
+//! type Form = FSMContext<MemoryStorage>;
+//!
+//! #[derive(Clone, State)]
+//! enum Step {
+//!     Name,
+//! }
+//!
+//! async fn ask(bot: Bot, message: Message, form: Form) -> HandlerResult<()> {
+//!     bot.send(message.answer("What's your name?")).await?;
+//!     form.set_state(Step::Name).await?;
+//!     Ok(())
+//! }
+//!
+//! async fn greet(bot: Bot, message: MessageText, form: Form) -> HandlerResult<()> {
+//!     bot.send(message.answer(format!("Hi, {}!", message.text)))
+//!         .await?;
+//!     form.finish().await?;
+//!     Ok(())
+//! }
+//!
+//! let router: Router = Router::new("form")
+//!     .on_update_middleware(outer::FSMContext::new(MemoryStorage::new()))
+//!     .on_message(|o| {
+//!         o.register(Handler::new(ask).filter(filters::CommandStart::default()))
+//!             .register(
+//!                 Handler::new(greet)
+//!                     .filter(filters::State::one(Step::Name))
+//!                     .filter(filters::MessageType::one(MessageType::Text)),
+//!             )
+//!     });
+//! # assert!(router.resolve_used_update_types().contains("message"));
+//! # }
+//! ```
+//!
+//! Here `/start` always asks the question. Add [`State::none()`](crate::filters::State::none)
+//! to the first handler to start only when no state is active.
+//! The middleware needs a user. For updates without a sender, accept
+//! `Option<Form>` if the handler can work without a conversation.
+//!
+//! For longer forms, [save a value](Context::set_value) and [read it](Context::get_value)
+//! at a later step. [`set_previous_state`](Context::set_previous_state) goes back
+//! one step. [`finish`](Context::finish) clears both the state history and data.
+//!
+//! # Who shares a conversation?
+//!
+//! Set [`strategy`](crate::middlewares::outer::FSMContext::strategy) on the middleware.
+//!
+//! | Scope | Strategy |
+//! | --- | --- |
+//! | Each user in each chat (default) | [`UserInChat`](Strategy::UserInChat) |
+//! | Everyone in a chat | [`Chat`](Strategy::Chat) |
+//! | One user across all chats | [`GlobalUser`](Strategy::GlobalUser) |
+//! | Each user in each topic | [`UserInThread`](Strategy::UserInThread) |
+//! | Everyone in a topic | [`ChatThread`](Strategy::ChatThread) |
+//!
+//! For separate business connections, use the corresponding `AndConnection`
+//! variant. See [storage options](storage) and the [multi-step form](https://github.com/Desiders/telers/tree/dev-1.x/examples/fsm).
 
 pub mod context;
 pub mod storage;

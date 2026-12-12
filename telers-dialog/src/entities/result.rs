@@ -11,16 +11,22 @@ use super::{ChatEvent, Context, Data, DataMap, EventContext};
 ///
 /// # Example
 ///
-/// ```ignore
-/// use telers_dialog::{dialog, window, widgets::{text, ButtonAction}, ResultContext};
+/// ```rust
+/// use telers_dialog::{
+///     dialog,
+///     widgets::{text, ButtonAction},
+///     window, ResultContext,
+/// };
 ///
 /// async fn handle_child_result(ctx: ResultContext) -> Option<ButtonAction> {
 ///     let username = ctx.result().get("username")?;
-///     Some(ButtonAction::set_dialog_value("selected_user", username.clone()))
+///     Some(ButtonAction::set_dialog_value(
+///         "selected_user",
+///         username.clone(),
+///     ))
 /// }
 ///
-/// let d = dialog([window("parent", [text("Parent")])])
-///     .on_process_result(handle_child_result);
+/// let d = dialog([window("parent", [text("Parent")])]).on_process_result(handle_child_result);
 /// ```
 #[derive(Clone, Debug)]
 pub struct ResultContext {

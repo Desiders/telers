@@ -1,44 +1,31 @@
-//! The [`Strategy`] of the FSM, which decides which ids of an update identify the object the state
-//! is stored for, so the state can be kept per user in a chat, per chat, per thread and so on.
+//! Decide which users, chats, topics and business connections share state.
 //!
-//! [`Strategy::apply`] fills an [`IdPair`] with the ids of the update, dropping the ones the
-//! strategy doesn't distinguish by.
+//! See the [scope table](crate::fsm#who-shares-a-conversation) to choose a
+//! [`Strategy`]. The default separates the same user in two different chats.
+//!
+//! ```rust
+//! use telers::fsm::Strategy;
+//!
+//! let user = 7;
+//! let first = Strategy::UserInChat.apply(10, user, None, None);
+//! let second = Strategy::UserInChat.apply(20, user, None, None);
+//! assert_ne!(first.chat_id, second.chat_id);
+//!
+//! let first = Strategy::GlobalUser.apply(10, user, None, None);
+//! let second = Strategy::GlobalUser.apply(20, user, None, None);
+//! assert_eq!(
+//!     (first.chat_id, first.user_id),
+//!     (second.chat_id, second.user_id)
+//! );
+//! ```
 
 use std::fmt::{self, Display};
 
-/// Strategy for storing and retrieving data.
+/// The scope of one conversation, shared by its state and data.
 ///
-/// # Variants
-/// * [`Strategy::UserInChat`] - `user_id` + `chat_id`.\
-///   If you use `UserInChat` strategy, you have possible to store different state for user+chat pairs,
-///   so each user in each chat will have its own state.
-/// * [`Strategy::Chat`] - `chat_id` + `chat_id`.\
-///   If you use `Chat` strategy, then all users in the chat will have the same state.
-/// * [`Strategy::GlobalUser`] - `user_id` + `user_id`.\
-///   If you use `GlobalUser` strategy, then the user will have the same state in all chats,
-///   so each user will have its own state in all chats.
-/// * [`Strategy::UserInThread`] - `user_id` + `chat_id` + `message_thread_id`.\
-///   If you use `UserInThread` strategy, you have possible to store different state for user+chat+thread pairs,
-///   so each user in each thread in each chat will have its own state.
-/// * [`Strategy::ChatThread`] - `chat_id` + `chat_id` + `message_thread_id`.\
-///   If you use `ChatThread` strategy, you have possible to store different state for chat+thread pairs,
-///   so each thread in each chat will have its own state.
-///
-/// If you need to have different states for business connections, you can use strategies with `business_connection_id` field.\
-/// Strategies with `business_connection_id` field:
-/// * [`Strategy::UserInChatAndConnection`] - `user_id` + `chat_id` + `business_connection_id`.\
-///   Identical to `UserInChat`, but with an additional `business_connection_id` field.
-/// * [`Strategy::ChatAndConnection`] - `chat_id` + `chat_id` + `business_connection_id`.\
-///   Identical to `Chat`, but with an additional `business_connection_id` field.
-/// * [`Strategy::GlobalUserAndConnection`] - `user_id` + `user_id` + `business_connection_id`.\
-///   Identical to `GlobalUser`, but with an additional `business_connection_id` field.
-/// * [`Strategy::UserInThreadAndConnection`] - `user_id` + `chat_id` + `message_thread_id` + `business_connection_id`.\
-///   Identical to `UserInThread`, but with an additional `business_connection_id` field.
-/// * [`Strategy::ChatThreadAndConnection`] - `chat_id` + `chat_id` + `message_thread_id` + `business_connection_id`.\
-///   Identical to `ChatThread`, but with an additional `business_connection_id` field.
-///
-/// # Notes
-/// In case of direct messages, `chat_id` and `user_id` will be equal, so all strategies will work the same way.
+/// Choose a [scope](crate::fsm#who-shares-a-conversation) when registering the
+/// [`FSMContext` middleware](crate::middlewares::outer::FSMContext::strategy).
+/// Variants ending in `AndConnection` also distinguish business connections.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum Strategy {
     /// `user_id` + `chat_id`

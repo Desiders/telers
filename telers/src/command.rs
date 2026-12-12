@@ -1,28 +1,77 @@
-//! Commands of a bot declared with the [`Command`](crate::Command) derive and the parsing of their arguments.
+//! Handle slash commands with typed arguments.
 //!
-//! [`CommandArg`] parses a field of a command from an [`ArgsCursor`], so a field can take any
-//! number of arguments: one (numbers, strings, `bool`, `char`, IP addresses), none or one
-//! ([`Option<T>`]), all the remaining ones ([`Vec<T>`]) or the rest of the text as is ([`Rest`]).
-//! It is also implemented for tuples of fields up to 16 elements, and [`parse_args`] parses
-//! all the arguments of a command into one, checking that none are left:
+//! For a single command, attach [`Command::one("help")`](crate::filters::Command::one)
+//! to a message handler. Request [`CommandObject`] to read the split `args`
+//! or the full `raw_args` string. For `/start` payloads see [deep links](crate::utils::deep_linking).
+//!
+//! # Route a command enum
+//!
+//! Derive [`Command`](crate::Command) and register the enum with the
+//! [`Command` filter](crate::filters::Command). For example, `/roll 6`
+//! gives the handler `Action::Roll(6)`.
+//!
+//! ```rust
+//! use telers::{filters::Command, prelude::*};
+//!
+//! #[derive(Clone, telers::Command)]
+//! #[command(rename_rule = "snake_case")]
+//! enum Action {
+//!     #[command(description = "Show available commands")]
+//!     Help,
+//!     #[command(description = "Choose the number of sides")]
+//!     Roll(u8),
+//! }
+//!
+//! async fn handle(bot: Bot, message: Message, action: Action) -> HandlerResult<()> {
+//!     let text = match action {
+//!         Action::Help => Action::descriptions(),
+//!         Action::Roll(sides) => format!("You chose a {sides}-sided die"),
+//!     };
+//!     bot.send(message.reply(text)).await?;
+//!     Ok(())
+//! }
+//!
+//! let router: Router = Router::new("game").on_message(|observer| {
+//!     observer.register(Handler::new(handle).filter(Command::all::<Action>()))
+//! });
+//! # use telers::{command::Commands, filters::CommandObject};
+//! # let roll = CommandObject::extract("/roll 6").unwrap();
+//! # assert!(matches!(Action::parse(&roll), Ok(Action::Roll(6))));
+//! # assert!(Action::parse(&CommandObject::extract("/roll six").unwrap()).is_err());
+//! # let _ = Command::one(ActionType::Roll);
+//! # let _ = Command::builder().all::<Action>().parse_args(true).build();
+//! # let _ = telers::methods::SetMyCommands::new(Action::bot_commands());
+//! ```
+//!
+//! - To split commands across handlers, use the generated kinds, e.g.
+//!   `Command::one(ActionType::Roll)`.
+//! - To publish the menu, send [`SetMyCommands`](crate::methods::SetMyCommands)
+//!   with `Action::bot_commands()`. Registration alone only affects routing.
+//!
+//! # Invalid arguments
+//!
+//! With `Command::all::<Action>()`, `/roll six` matches the command name
+//! but fails to extract `Action`. Handle [`CommandArgsError`] in
+//! [`on_error`](crate::router#error-handling) to explain the expected input.
+//! To let another handler try instead, validate in the filter with
+//! `Command::builder().all::<Action>().parse_args(true).build()`.
+//!
+//! # Argument types
+//!
+//! Use `Option<T>` for an optional argument, `Vec<T>` for the remaining
+//! arguments or [`Rest`] for the remaining text. Implement [`CommandArg`]
+//! for custom types, or use [`command_arg_via_from_str!`](crate::command_arg_via_from_str)
+//! for types that implement [`FromStr`](std::str::FromStr).
 //!
 //! ```rust
 //! use telers::command::{parse_args, ArgsCursor, Rest, SplitType};
 //!
-//! let cursor = ArgsCursor::new("@username 30 spam in the chat", SplitType::Whitespace);
-//! let (username, minutes, reason) = parse_args::<(String, Option<u32>, Rest)>(cursor).unwrap();
-//! assert_eq!(username, "@username");
-//! assert_eq!(minutes, Some(30));
-//! assert_eq!(reason.0.as_ref(), "spam in the chat");
+//! let cursor = ArgsCursor::new("@alex 30 team meeting", SplitType::Whitespace);
+//! let (user, minutes, reason) = parse_args::<(String, u32, Rest)>(cursor).unwrap();
+//! assert_eq!(user, "@alex");
+//! assert_eq!(minutes, 30);
+//! assert_eq!(reason.0.as_ref(), "team meeting");
 //! ```
-//!
-//! Implement [`CommandArg`] for your types to use them as fields of commands,
-//! or use the [`command_arg_via_from_str`](crate::command_arg_via_from_str) macro
-//! if the type implements [`FromStr`](std::str::FromStr).
-//!
-//! [`Commands`] and [`CommandKind`] are implemented by the [`Command`](crate::Command) derive
-//! for the enum of the commands and its kinds, so the [`Command`](crate::filters::Command) filter
-//! matches the messages against them.
 
 use crate::{errors::ExtractionError, filters::CommandObject};
 

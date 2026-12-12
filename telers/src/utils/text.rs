@@ -1,10 +1,48 @@
-//! Build the text of a message in one of Telegram's parse modes, and render it back from
-//! entities.
+//! Format outgoing text or recover formatting from a message.
 //!
-//! [`Builder`] assembles a message from plain and formatted fragments, [`Formatter`] and its HTML
-//! and `MarkdownV2` implementations wrap single fragments in the markup of that parse mode, and
-//! [`Renderer`] turns a text plus its [`MessageEntity`](crate::types::MessageEntity) list back
-//! into one formatted string.
+//! # Compose text
+//!
+//! Use [`Builder`] with [`HTMLFormatter`] or [`MarkdownFormatter`] and set
+//! the matching [`ParseMode`](crate::enums::ParseMode) on the request.
+//! [`quote`](Builder::quote) escapes input for that mode.
+//! [`text`](Builder::text) appends it verbatim, including markup.
+//!
+//! ```rust
+//! use telers::{
+//!     enums::ParseMode,
+//!     methods::SendMessage,
+//!     utils::text::{Builder, HTMLFormatter},
+//! };
+//!
+//! let text = Builder::new(HTMLFormatter::new())
+//!     .bold("Team")
+//!     .text(": ")
+//!     .quote("Alice & Bob");
+//! assert_eq!(text.get_text(), "<b>Team</b>: Alice &amp; Bob");
+//!
+//! let request = SendMessage::new(text.get_text())
+//!     .chat_id(42_i64)
+//!     .parse_mode(ParseMode::HTML);
+//! ```
+//!
+//! # Recover formatting
+//!
+//! The [prelude](crate::prelude) brings [`MessageRenderers`](crate::types::MessageRenderers)
+//! into scope. Use `html_text()` or `markdown_text()` for a message body
+//! and `html_caption()` or `markdown_caption()` for a caption. If you already
+//! have the text and its entities, use [`Renderer`] directly.
+//!
+//! ```rust
+//! use telers::{enums::ParseMode, prelude::*};
+//!
+//! async fn repeat(bot: Bot, message: Message) -> HandlerResult<()> {
+//!     if let Some(html) = message.html_text().or_else(|| message.html_caption()) {
+//!         bot.send(message.answer(html).parse_mode(ParseMode::HTML))
+//!             .await?;
+//!     }
+//!     Ok(())
+//! }
+//! ```
 
 pub mod builder;
 pub mod formatter;

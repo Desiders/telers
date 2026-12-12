@@ -22,12 +22,12 @@ pub struct MessageInputContext {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers::types::MessageContact;
 /// use telers_dialog::widgets::{ButtonAction, MessageInput};
 ///
 /// let input = MessageInput::new(|_ctx, message: MessageContact| async move {
-///     ButtonAction::set_dialog_value("phone", message.contact.phone_number)
+///     ButtonAction::set_dialog_value("phone", message.contact.phone_number.into_string())
 /// });
 /// ```
 pub struct MessageInput<Handler, MessageType> {

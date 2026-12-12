@@ -1,3 +1,32 @@
+//! Choose the content and controls for a [window](fn@crate::window).
+//!
+//! | Task | Widgets |
+//! | --- | --- |
+//! | Display a label or fill in `{field}` from dialog data | [`text`], [`FormatText`] |
+//! | Combine lines or choose text conditionally | [`MultiText`], [`Case`] |
+//! | Navigate between windows | [`InlineKeyboard`], [`Button::next`], [`Button::back`] |
+//! | Choose one or more items | [`Select`], [`Radio`], [`Multiselect`] |
+//! | Collect a date, time or number | [`Calendar`], [`TimeSelect`], [`Counter`] |
+//! | Read text or a specific message type | [`TextInput`], [`MessageInput`] |
+//! | Request contact details or a location | [`RequestContact`], [`RequestLocation`] |
+//! | Show a photo or other media | [`StaticMedia`], [`DynamicMedia`] |
+//!
+//! Wrap controls with [`keyboard`], [`input`] or [`media()`](fn@media)
+//! to combine them with text in a window. The optional `template` feature
+//! adds `TemplateText` for MiniJinja templates.
+//!
+//! ```rust
+//! use telers_dialog::{
+//!     widgets::{keyboard, text, Button, InlineKeyboard},
+//!     window,
+//! };
+//!
+//! let navigation = InlineKeyboard::builder()
+//!     .row([Button::back("prev", "Back"), Button::done("finish", "Done")])
+//!     .build();
+//! let summary = window("summary", [text("Review your order"), keyboard(navigation)]);
+//! ```
+
 mod input;
 mod kbd;
 mod link_preview;

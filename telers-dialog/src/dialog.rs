@@ -96,6 +96,31 @@ impl IntoDialog for Arc<dyn Dialog> {
     }
 }
 
+/// Group windows in navigation order. Give each window a unique state name.
+///
+/// Use `on_process_result` to handle a [child dialog's result](crate::ResultContext)
+/// from any window in this dialog. If the handler returns `None`, the current
+/// [window](fn@crate::window) gets a chance to handle the result.
+///
+/// # Example
+///
+/// ```rust
+/// use telers_dialog::{
+///     dialog,
+///     widgets::{text, ButtonAction},
+///     window, ResultContext,
+/// };
+///
+/// async fn handle_result(ctx: ResultContext) -> Option<ButtonAction> {
+///     let username = ctx.result_value("username")?;
+///     Some(ButtonAction::set_dialog_value(
+///         "selected_user",
+///         username.clone(),
+///     ))
+/// }
+///
+/// let d = dialog([window("parent", [text("Parent")])]).on_process_result(handle_result);
+/// ```
 #[must_use]
 pub fn dialog<W>(windows: impl IntoIterator<Item = W>) -> DialogImpl
 where
@@ -148,20 +173,6 @@ impl DialogImpl {
     ///
     /// The handler receives a [`ResultContext`] with access to the parent context,
     /// child start data, and result data.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// use telers_dialog::{dialog, window, widgets::{text, ButtonAction}, ResultContext};
-    ///
-    /// async fn handle_result(ctx: ResultContext) -> Option<ButtonAction> {
-    ///     let username = ctx.result_value("username")?;
-    ///     Some(ButtonAction::set_dialog_value("selected_user", username.clone()))
-    /// }
-    ///
-    /// let d = dialog([window("parent", [text("Parent")])])
-    ///     .on_process_result(handle_result);
-    /// ```
     #[must_use]
     pub fn on_process_result<F>(mut self, handler: F) -> Self
     where

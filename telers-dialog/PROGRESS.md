@@ -1,6 +1,6 @@
 # telers-dialog Progress
 
-Updated: 2026-11-14 (UTC)
+Updated: 2026-12-12 (UTC)
 
 ## Goal
 - Focused Rust dialog framework for `telers`, borrowing `aiogram-dialog` behavior only where useful.
@@ -77,8 +77,8 @@ Updated: 2026-11-14 (UTC)
 - Bot API 10.4 constructor migration: `cargo check --workspace --all-targets --all-features --locked` passes; all 273 dialog unit tests pass in the all-features test run.
 - Outer middleware migration (2026-10-10): direct middleware tests now supply routing continuations. Workspace compilation is covered by `just clippy`; tests and formatters were not rerun during lint cleanup.
 - Convention review: grouped serialization imports, shortened the Deser README to 16 lines, and corrected private builder links. Generator tests pass (19); model and fixture output is unchanged.
-- `cargo doc -p telers -p telers-dialog --no-deps --all-features --locked`: passes without warnings.
-- `cargo test -p telers-dialog --all-features`: 273 unit tests and 1 doc test pass; 15 doc tests ignored (native Deser, including templates).
+- `RUSTDOCFLAGS="-D rustdoc::all" cargo doc -p telers -p telers-dialog --no-deps --locked` passes with default features and with `--all-features`.
+- All 273 dialog unit tests pass with all features. All dialog rustdoc examples pass with defaults (17) and all features (18, including `TemplateText`). None are ignored.
 - Serde mode: all 273 dialog unit tests pass with the `template` feature.
 - `cargo check --workspace --all-features --all-targets --locked`: passes with the native backend (one existing unused-field warning in the commands tests).
 - `cargo check -p dialogs_mega --no-default-features --features deser`: passes.
