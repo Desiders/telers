@@ -12,6 +12,13 @@ When a user sends messages faster than the configured rate (one message per 5 se
 
 `echo_handler` copies every non-throttled message back into the same chat.
 
+## Sharing limits across replicas
+
+The example keeps limits in memory. To share them, enable `redis-storage` and pass
+`telers::throttling::RedisStorage` to `Throttling::storage`.
+Use the same Redis database and prefix on every replica. Give independent limits
+different prefixes with `with_prefix`.
+
 ## Running
 
 ```bash

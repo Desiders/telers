@@ -15,8 +15,12 @@
 //! Mini App data or `check_signature` to verify login widget fields.
 
 mod error;
+#[cfg(feature = "redis-storage")]
+mod redis;
 
 pub(crate) use error::format_error_report;
+#[cfg(feature = "redis-storage")]
+pub(crate) use redis::create_redis_pool;
 
 pub mod chat_action;
 pub mod deep_linking;

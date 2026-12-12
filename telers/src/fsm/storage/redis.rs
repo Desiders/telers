@@ -4,8 +4,11 @@ pub use isolation::{RedisEventIsolation, RedisGuard};
 
 use super::{Error, Storage, StorageKey};
 
-use crate::serialization::{self, DeserializeOwned, Serialize, Value as JsonValue};
-use deadpool_redis::{Config, ConfigError, Connection, CreatePoolError, Pool, PoolError, Runtime};
+use crate::{
+    serialization::{self, DeserializeOwned, Serialize, Value as JsonValue},
+    utils::create_redis_pool,
+};
+use deadpool_redis::{Connection, Pool, PoolError};
 use redis::{ConnectionAddr, IntoConnectionInfo, RedisError};
 use std::{
     collections::HashMap,
@@ -211,25 +214,7 @@ impl<K: KeyBuilder> Redis<K> {
             addr: connection_info.addr().clone(),
             db: connection_info.redis_settings().db(),
         };
-        let config = Config::from_connection_info(connection_info);
-        let pool = match config.create_pool(Some(Runtime::Tokio1)) {
-            Ok(pool) => pool,
-            Err(err) => match err {
-                CreatePoolError::Config(err) => match err {
-                    ConfigError::UrlAndConnectionSpecified => unreachable!(
-                        "This error should not be occurred because we use `IntoConnectionInfo` \
-                         where it will use only one of them.If you see this error, then report it \
-                         to the library maintainer."
-                    ),
-                    ConfigError::Redis(err) => return Err(err),
-                },
-                CreatePoolError::Build(_) => unreachable!(
-                    "This error should not be occurred because we specify runtime in \
-                     `create_pool` method.If you see this error, then report it to the library \
-                     maintainer."
-                ),
-            },
-        };
+        let pool = create_redis_pool(connection_info)?;
 
         Ok(Self {
             pool,

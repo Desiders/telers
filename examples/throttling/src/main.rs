@@ -1,12 +1,14 @@
-use std::time::Duration;
 use telers::{
     enums::UpdateType,
     event::telegram::{Handler, HandlerResult},
     methods::SendMessage,
-    middlewares::inner::{Strategy, Throttling},
+    middlewares::inner::Throttling,
+    throttling::Strategy,
     types::{Chat, Message, MessageShortcuts as _},
     Bot, Dispatcher, Router,
 };
+
+use std::time::Duration;
 
 async fn echo_handler(bot: Bot, message: Message) -> HandlerResult<()> {
     bot.send(message.copy_to(message.chat().id())).await?;

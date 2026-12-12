@@ -1,82 +1,80 @@
-//! The [`Throttling`] inner middleware, which lets only the first update of a peer through within
-//! the given rate and skips the rest of them, so a handler isn't called again and again for the
-//! same user, chat or thread.
-//!
-//! The peer is keyed by a [`Strategy`] from the [`strategy`] module, which decides which ids of the
-//! update are counted as the same peer.
+//! Rate-limit handlers with [`Throttling`]. See [`crate::throttling`] for strategies and storage.
 
-use super::base::{Middleware, MiddlewareResult, Next};
+#[cfg(feature = "redis-storage")]
+pub use crate::throttling::RedisStorage;
+pub use crate::throttling::{strategy, IdPair, MemoryStorage, Storage, Strategy, ThrottledInfo};
+
+use super::{Middleware, MiddlewareResult, Next};
 use crate::{
     client::Reqwest,
+    errors::MiddlewareError,
     event::{telegram::HandlerResponse, EventReturn},
     types::{Chat, User},
-    Request,
+    Context, Request,
 };
-
-use self::strategy::IdPair;
-pub use self::strategy::Strategy;
 
 use futures_util::future::BoxFuture;
 use std::{
-    collections::HashMap,
-    fmt::{self, Display, Formatter},
+    fmt::{self, Debug, Display, Formatter},
     future::Future,
-    sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+    sync::Arc,
+    time::Duration,
 };
-use tracing::{event, Level};
+use tracing::{event, instrument, Level};
 
-pub mod strategy;
-
-/// Information about a throttled request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ThrottledInfo {
-    /// How many times this key exceeded the rate in a row.
-    pub exceeded_count: u64,
-    /// How much time is left until the request would be allowed.
-    pub time_left: Duration,
-}
-
-type Timestamps = Arc<Mutex<HashMap<IdPair, (Instant, u64)>>>;
 type OnThrottledCallback<Client> =
     dyn Fn(&Request<Client>, ThrottledInfo) -> BoxFuture<'static, ()> + Send + Sync;
 
-/// Middleware that limits how often a handler is called for the same chat/user/thread.
+/// Allow one update per interval for each user in a chat by default.
 ///
-/// Peer IDs are resolved from the request context (`event_user`, `event_chat`,
-/// `event_message_thread_id`, `event_business_connection_id`) populated by
-/// [`UserContext`], which is included in the default middleware config.
-/// Updates without a user and a chat are passed through without throttling.
-/// The strategy controls which peer IDs form the throttling key, e.g. [`Strategy::Chat`]
-/// throttles per chat, [`Strategy::UserInThread`] per user and thread pair.
-///
-/// Requests that exceed the rate are skipped (the handler is not called) and an info log is emitted.
-/// Timestamps of expired keys are pruned when a new key is inserted, so the memory usage is
-/// bounded by the number of keys inserted since the last prune.
+/// [`Strategy`] chooses which IDs from [`UserContext`] share a limit.
+/// Updates with neither a user nor a chat pass through.
+/// Skipped updates do not extend the interval.
 ///
 /// [`UserContext`]: crate::middlewares::outer::UserContext
-pub struct Throttling<Client = Reqwest> {
+pub struct Throttling<Client = Reqwest, S = MemoryStorage> {
     strategy: Strategy,
     rate: Duration,
-    timestamps: Timestamps,
+    storage: S,
     on_throttled: Option<Arc<OnThrottledCallback<Client>>>,
 }
 
-impl<Client: Send + Sync + 'static> Throttling<Client> {
+impl<Client> Throttling<Client> {
+    #[inline]
     #[must_use]
     pub fn new(rate: Duration) -> Self {
         Self {
-            strategy: Strategy::UserInChat,
+            strategy: Strategy::default(),
             rate,
-            timestamps: Arc::new(Mutex::new(HashMap::new())),
+            storage: MemoryStorage::new(),
             on_throttled: None,
         }
     }
+}
 
+impl<Client, S> Throttling<Client, S> {
+    /// Replace the default [`MemoryStorage`]. Use `RedisStorage` to share limits across replicas.
+    #[inline]
     #[must_use]
-    pub fn strategy(mut self, strategy: Strategy) -> Self {
-        self.strategy = strategy;
-        self
+    pub fn storage<T>(self, storage: T) -> Throttling<Client, T>
+    where
+        T: Storage,
+    {
+        Throttling {
+            strategy: self.strategy,
+            rate: self.rate,
+            storage,
+            on_throttled: self.on_throttled,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn strategy(self, val: Strategy) -> Self {
+        Self {
+            strategy: val,
+            ..self
+        }
     }
 
     /// Call `callback` when a request is throttled.
@@ -93,113 +91,109 @@ impl<Client: Send + Sync + 'static> Throttling<Client> {
     ///         }
     ///     });
     /// ```
+    #[inline]
     #[must_use]
-    pub fn on_throttled<F, Fut>(mut self, callback: F) -> Self
+    pub fn on_throttled<F, Fut>(self, callback: F) -> Self
     where
         F: Fn(&Request<Client>, ThrottledInfo) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.on_throttled = Some(Arc::new(move |request, info| {
-            Box::pin(callback(request, info))
-        }));
-        self
+        Self {
+            on_throttled: Some(Arc::new(move |request, info| {
+                Box::pin(callback(request, info))
+            })),
+            ..self
+        }
     }
 }
 
-impl<Client> Clone for Throttling<Client> {
+impl<Client, S> Clone for Throttling<Client, S>
+where
+    S: Clone,
+{
     fn clone(&self) -> Self {
         Self {
             strategy: self.strategy,
             rate: self.rate,
-            timestamps: Arc::clone(&self.timestamps),
+            storage: self.storage.clone(),
             on_throttled: self.on_throttled.clone(),
         }
     }
 }
 
-impl<Client> fmt::Debug for Throttling<Client> {
+impl<Client, S> Debug for Throttling<Client, S> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Throttling")
             .field("strategy", &self.strategy)
             .field("rate", &self.rate)
-            .field("timestamps", &self.timestamps)
             .field("on_throttled", &self.on_throttled.is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
-impl<Client> Display for Throttling<Client> {
+impl<Client, S> Display for Throttling<Client, S> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "Throttling")
     }
 }
 
-impl<Client> Middleware<Client> for Throttling<Client>
+impl<Client, S> Throttling<Client, S> {
+    #[must_use]
+    fn resolve_key(&self, context: &Context) -> Option<IdPair> {
+        let chat_id = context.get::<Chat>("event_chat").map(Chat::id);
+        let user_id = context.get::<User>("event_user").map(|user| user.id);
+        let message_thread_id = context.get("event_message_thread_id").copied();
+        let business_connection_id = context.get("event_business_connection_id").cloned();
+        let (chat_id, user_id) = match (chat_id, user_id) {
+            (Some(chat_id), Some(user_id)) => (chat_id, user_id),
+            (Some(id), None) | (None, Some(id)) => (id, id),
+            (None, None) => return None,
+        };
+
+        Some(
+            self.strategy
+                .apply(chat_id, user_id, message_thread_id, business_connection_id),
+        )
+    }
+}
+
+impl<Client, S> Middleware<Client> for Throttling<Client, S>
 where
     Client: Send + Sync + 'static,
+    S: Storage + Send + Sync + 'static,
 {
+    #[instrument(skip_all)]
     async fn call(
         &mut self,
         request: Request<Client>,
         next: Next<Client>,
     ) -> MiddlewareResult<Client> {
-        let context = &request.context;
-        let chat_id = context.get::<Chat>("event_chat").map(Chat::id);
-        let user_id = context.get::<User>("event_user").map(|user| user.id);
-        let message_thread_id = context.get::<i64>("event_message_thread_id").copied();
-        let business_connection_id = context
-            .get::<String>("event_business_connection_id")
-            .cloned();
-        let (chat_id, user_id) = match (chat_id, user_id) {
-            (Some(chat_id), Some(user_id)) => (chat_id, user_id),
-            (Some(chat_id), None) => (chat_id, chat_id),
-            (None, Some(user_id)) => (user_id, user_id),
-            (None, None) => return next(request).await,
+        let Some(key) = self.resolve_key(&request.context) else {
+            return next(request).await;
         };
-        let key = self
-            .strategy
-            .apply(chat_id, user_id, message_thread_id, business_connection_id);
+        let Some(info) = self
+            .storage
+            .check(request.bot.id, key, self.rate)
+            .await
+            .map_err(MiddlewareError::new)?
+        else {
+            return next(request).await;
+        };
 
-        let now = Instant::now();
-        let throttled = {
-            let mut timestamps = self
-                .timestamps
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if !timestamps.contains_key(&key) {
-                timestamps.retain(|_, (last, _)| now.duration_since(*last) < self.rate);
-            }
-            match timestamps.get_mut(&key) {
-                Some((last, exceeded_count)) if now.duration_since(*last) < self.rate => {
-                    *exceeded_count += 1;
-                    Some(ThrottledInfo {
-                        exceeded_count: *exceeded_count,
-                        time_left: self.rate.saturating_sub(now.duration_since(*last)),
-                    })
-                }
-                _ => {
-                    timestamps.insert(key, (now, 0));
-                    None
-                }
-            }
-        };
-        if let Some(info) = throttled {
-            event!(
-                Level::INFO,
-                strategy = ?self.strategy,
-                exceeded_count = info.exceeded_count,
-                time_left = ?info.time_left,
-                "Request is throttled"
-            );
-            if let Some(callback) = &self.on_throttled {
-                callback(&request, info).await;
-            }
-            return Ok(HandlerResponse {
-                request,
-                result: Ok(EventReturn::Skip),
-            });
+        event!(
+            Level::INFO,
+            strategy = ?self.strategy,
+            exceeded_count = info.exceeded_count,
+            time_left = ?info.time_left,
+            "Request is throttled"
+        );
+        if let Some(callback) = &self.on_throttled {
+            callback(&request, info).await;
         }
-        next(request).await
+        Ok(HandlerResponse {
+            request,
+            result: Ok(EventReturn::Skip),
+        })
     }
 }
 
@@ -221,7 +215,7 @@ mod tests {
         convert::Infallible,
         sync::{
             atomic::{AtomicUsize, Ordering},
-            Arc,
+            Arc, Mutex,
         },
     };
 
@@ -319,6 +313,39 @@ mod tests {
 
         assert!(response.is_ok());
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn test_storage_error_stops_the_handler() {
+        #[derive(Clone)]
+        struct FailingStorage;
+
+        impl Storage for FailingStorage {
+            type Error = std::io::Error;
+
+            fn check(
+                &self,
+                _: i64,
+                _: IdPair,
+                _: Duration,
+            ) -> impl Future<Output = Result<Option<ThrottledInfo>, Self::Error>> + Send
+            {
+                std::future::ready(Err(std::io::Error::other("storage unavailable")))
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler = counting_service(Arc::clone(&calls));
+        let mut middleware = Throttling::new(Duration::from_secs(5)).storage(FailingStorage);
+        let result = middleware
+            .call(request(1, 1), wrap_to_next(handler, [].into()))
+            .await;
+
+        let Err(crate::errors::EventErrorKind::Middleware(err)) = result else {
+            panic!("expected a middleware error");
+        };
+        assert!(err.downcast_ref::<std::io::Error>().is_some());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]
