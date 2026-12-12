@@ -183,7 +183,12 @@ where
     Ok(EventReturn::Skip)
 }
 
+/// Add dialog support to a message or callback query observer.
 pub trait DialogObserverExt<Client>: Sized {
+    /// Prepare [`DialogManager`] for handlers and route remaining input to the active dialog.
+    ///
+    /// Register higher-priority handlers first. The [dispatcher](crate) needs
+    /// a [`DialogRegistry`] extension and the FSM middleware for storage `S`.
     #[must_use]
     fn setup_dialogs<S>(self) -> Self
     where

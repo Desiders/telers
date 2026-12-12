@@ -58,12 +58,11 @@ impl ReplyKeyboardOptions {
 
 /// Reply-keyboard button that asks the user to share their Telegram contact.
 ///
-/// When the user taps the button, Telegram sends a [`MessageContact`] update;
-/// pair this with a [`MessageInput`] to consume it.
+/// Handle the reply with a [`MessageInput`] for `telers::types::MessageContact`.
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::RequestContact;
 ///
 /// let kbd = RequestContact::builder("Share contact")
@@ -72,7 +71,6 @@ impl ReplyKeyboardOptions {
 ///     .build();
 /// ```
 ///
-/// [`MessageContact`]: telers::types::MessageContact
 /// [`MessageInput`]: crate::widgets::MessageInput
 pub struct RequestContact<ButtonText> {
     text: ButtonText,
@@ -141,10 +139,8 @@ where
 
 /// Reply-keyboard button that asks the user to share their current location.
 ///
-/// When the user taps the button, Telegram sends a [`MessageLocation`] update;
-/// pair this with a [`MessageInput`] to consume it.
+/// Handle the reply with a [`MessageInput`] for `telers::types::MessageLocation`.
 ///
-/// [`MessageLocation`]: telers::types::MessageLocation
 /// [`MessageInput`]: crate::widgets::MessageInput
 pub struct RequestLocation<ButtonText> {
     text: ButtonText,
@@ -214,10 +210,9 @@ where
 /// Reply-keyboard button that asks the user to create and send a poll.
 ///
 /// `poll_type` controls whether Telegram offers a regular poll, a quiz, or lets
-/// the user choose. When the user submits the poll the bot receives a
-/// [`MessagePoll`] update; pair this with a [`MessageInput`] to consume it.
+/// the user choose. Handle the reply with a [`MessageInput`] for
+/// `telers::types::MessagePoll`.
 ///
-/// [`MessagePoll`]: telers::types::MessagePoll
 /// [`MessageInput`]: crate::widgets::MessageInput
 pub struct RequestPoll<ButtonText> {
     text: ButtonText,
@@ -312,7 +307,7 @@ impl ForceReplyOptions {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::ForceReply;
 ///
 /// let reply = ForceReply::builder()

@@ -92,7 +92,7 @@ impl SelectAction {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::{ButtonAction, Select};
 ///
 /// let select = Select::builder("fruit")

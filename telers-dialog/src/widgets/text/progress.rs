@@ -13,7 +13,7 @@ use async_trait::async_trait;
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::widgets::Progress;
 ///
 /// let bar = Progress::builder("download_percent")

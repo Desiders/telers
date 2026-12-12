@@ -11,7 +11,7 @@ use super::{ChatEvent, Context, Data, DataMap, EventContext};
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
 /// use telers_dialog::{dialog, window, widgets::{text, ButtonAction}, ResultContext};
 ///
 /// async fn handle_child_result(ctx: ResultContext) -> Option<ButtonAction> {
