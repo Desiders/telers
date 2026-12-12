@@ -1,6 +1,38 @@
-//! Helpers for working with Telegram deep links (`t.me/<bot>?start=<payload>`).
+//! Open a bot with a payload and read it in a `/start` handler.
 //!
-//! The payload is encoded with base64 using the URL-safe alphabet without padding.
+//! Use [`create_start_link`] for private chats, [`create_startgroup_link`]
+//! to let the user choose a group or [`create_startapp_link`] for a Mini App.
+//!
+//! # Match the encoding
+//!
+//! For text containing spaces, pass `true` to encode the payload and use
+//! [`DeepLink::Encoded`](crate::filters::DeepLink::Encoded) to decode it.
+//! The [`CommandStart`](crate::filters::CommandStart) filter puts the decoded
+//! text in `CommandObject::args` as one argument.
+//!
+//! ```rust
+//! use telers::{
+//!     filters::{CommandObject, CommandStart, DeepLink},
+//!     prelude::*, utils::create_start_link,
+//! };
+//!
+//! let link = create_start_link("my_bot", "hello world", true).unwrap();
+//! assert_eq!(link, "https://t.me/my_bot?start=aGVsbG8gd29ybGQ");
+//!
+//! async fn welcome(bot: Bot, message: Message, command: CommandObject) -> HandlerResult<()> {
+//!     bot.send(message.answer(command.args[0].as_ref())).await?;
+//!     Ok(())
+//! }
+//!
+//! let start = CommandStart::builder().deep_link(Some(DeepLink::Encoded)).build();
+//! let router: Router = Router::new("links").on_message(|observer| {
+//!     observer.register(Handler::new(welcome).filter(start))
+//! });
+//! ```
+//!
+//! For a [valid raw payload](validate_payload), pair `false` with
+//! `DeepLink::Plain`. Both filters require an argument. Register
+//! `CommandStart::default()` afterwards to handle a bare `/start`.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 

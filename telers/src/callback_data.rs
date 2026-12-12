@@ -1,32 +1,48 @@
-//! Helpers for packing structured data into callback data strings and unpacking it back.
+//! Pass typed data from an inline button to a callback handler.
 //!
-//! The easiest way to implement [`CallbackData`] for your types is to use the derive macro:
+//! Give each action a distinct prefix with the [`CallbackData`](crate::CallbackData)
+//! derive. [`pack`](CallbackData::pack) builds the string Telegram sends back
+//! when someone presses the button. The [filter](crate::filters::CallbackData)
+//! unpacks it and supplies the handler argument. Unrelated or malformed payloads
+//! skip this handler.
 //!
 //! ```rust
-//! use telers::callback_data::CallbackData;
+//! use telers::{
+//!     callback_data::CallbackData, filters, prelude::*,
+//!     types::{InlineKeyboardButton, InlineKeyboardMarkup},
+//! };
 //!
-//! #[derive(telers::CallbackData, Clone)]
-//! #[callback_data(prefix = "language")]
-//! struct LanguageSettings {
-//!     language_code: String,
-//!     enabled: bool,
+//! #[derive(Clone, telers::CallbackData)]
+//! #[callback_data(prefix = "page")]
+//! struct Page {
+//!     number: u32,
 //! }
 //!
-//! let callback_data = LanguageSettings {
-//!     language_code: "en".into(),
-//!     enabled: true,
-//! }
-//! .pack()
-//! .unwrap();
-//! assert_eq!(callback_data, "language:en:1");
+//! let data = Page { number: 2 }.pack().unwrap();
+//! assert_eq!(data, "page:2");
+//! assert_eq!(Page::unpack(&data).unwrap().number, 2);
+//! let next = InlineKeyboardButton::new("Next").callback_data(data);
+//! let keyboard = InlineKeyboardMarkup::new([[next]]);
 //!
-//! let unpacked = LanguageSettings::unpack("language:en:1").unwrap();
-//! assert_eq!(unpacked.language_code, "en");
-//! assert!(unpacked.enabled);
+//! async fn show_page(bot: Bot, query: CallbackQuery, page: Page) -> HandlerResult<()> {
+//!     bot.send(query.answer().text(format!("Page {}", page.number))).await?;
+//!     Ok(())
+//! }
+//!
+//! let router: Router = Router::new("pages").on_callback_query(|observer| {
+//!     observer.register(Handler::new(show_page).filter(filters::CallbackData::<Page>::new()))
+//! });
+//! # let message = telers::types::MessageText::new(1, 0, telers::types::ChatPrivate::new(42), "Hi");
+//! # let _ = message.answer("Page 1").reply_markup(keyboard);
 //! ```
 //!
-//! Use the [`CallbackData`](crate::filters::CallbackData) filter to unpack the data
-//! and extract it in handlers.
+//! Attach the keyboard with `message.answer("Page 1").reply_markup(keyboard)`.
+//! For more layouts, see the [keyboard builders](crate::utils::keyboard).
+//!
+//! Keep the packed string within [64 bytes](MAX_CALLBACK_LENGTH), including
+//! the prefix. Neither the prefix nor values can contain the separator (`:` by default).
+//! Use [`CallbackAnswer`](crate::middlewares::inner::CallbackAnswer) if every
+//! matched handler should send the same acknowledgement.
 
 /// Maximum length of the callback data string in bytes
 /// (<https://core.telegram.org/bots/api#callbackquery>)
