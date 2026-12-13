@@ -16,7 +16,7 @@ use telers::{
 #[derive(Default)]
 struct Chat {
     id: i64,
-    message: Option<MessageText>,
+    messages: Vec<MessageText>,
 }
 
 #[derive(Clone, Default)]
@@ -29,8 +29,23 @@ impl TestSession {
         chat.id
     }
 
-    pub(super) fn message(&self) -> Option<MessageText> {
-        self.0.lock().unwrap().message.clone()
+    pub(super) fn message_ids(&self) -> Vec<i64> {
+        self.0
+            .lock()
+            .unwrap()
+            .messages
+            .iter()
+            .map(|msg| msg.message_id)
+            .collect()
+    }
+
+    pub(super) fn message(&self, id: Option<i64>) -> Option<MessageText> {
+        let chat = self.0.lock().unwrap();
+        chat.messages
+            .iter()
+            .rev()
+            .find(|msg| id.is_none_or(|id| id == msg.message_id))
+            .cloned()
     }
 }
 
@@ -57,13 +72,8 @@ impl Session for TestSession {
         let result = match request.method_name {
             "answerCallbackQuery" => json!(true),
             "deleteMessage" => {
-                if chat
-                    .message
-                    .as_ref()
-                    .is_some_and(|msg| data["message_id"] == json!(msg.message_id))
-                {
-                    chat.message = None;
-                }
+                chat.messages
+                    .retain(|msg| data["message_id"] != json!(msg.message_id));
                 json!(true)
             }
             "sendMessage" | "editMessageText" | "editMessageReplyMarkup" => {
@@ -72,10 +82,12 @@ impl Session for TestSession {
                     MessageText::new(chat.id, 1, ChatPrivate::new(CHAT_ID), "")
                         .from(User::new(bot.id, true, "bot"))
                 } else {
-                    chat.message
-                        .clone()
-                        .filter(|msg| data["message_id"] == json!(msg.message_id))
-                        .context("Unknown dialog message")?
+                    let index = chat
+                        .messages
+                        .iter()
+                        .position(|msg| data["message_id"] == json!(msg.message_id))
+                        .context("Unknown dialog message")?;
+                    chat.messages.remove(index)
                 };
                 if request.method_name != "editMessageReplyMarkup" {
                     message.text = data["text"]
@@ -90,7 +102,7 @@ impl Session for TestSession {
                     .map(from_value)
                     .transpose()?;
                 let result = to_value(&message)?;
-                chat.message = Some(message);
+                chat.messages.push(message);
                 result
             }
             name => bail!("Unsupported test method: {name}"),

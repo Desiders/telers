@@ -8,7 +8,11 @@ use crate::{
     registry::DialogRegistry,
     widgets::{callback_intent_id, media::MediaId, ButtonAction, ClickContext},
 };
-use std::{collections::BTreeMap, mem, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    mem,
+    sync::{Arc, Weak},
+};
 use telers::{
     client::Session,
     enums::ReplyMarkupType,
@@ -112,6 +116,37 @@ impl DialogStorage {
         }
     }
 
+    fn callback_context(
+        &self,
+        callback_query: &CallbackQuery,
+        intent_id: &str,
+    ) -> Option<(&Stack, &Context)> {
+        let (stack, ctx) = self.active_intent(intent_id)?;
+        if let (Some(expected_chat), Some(message)) =
+            (&stack.last_message_chat, &callback_query.message)
+        {
+            let (chat, message_id, business) = match message.as_ref() {
+                telers::types::MaybeInaccessibleMessage::Message(message) => (
+                    message.chat(),
+                    message.message_id(),
+                    Some(message.business_connection_id()),
+                ),
+                telers::types::MaybeInaccessibleMessage::InaccessibleMessage(message) => {
+                    (message.chat.as_ref(), message.message_id, None)
+                }
+            };
+            if chat.id() != expected_chat.id()
+                || stack.last_message_id != Some(message_id)
+                || business.is_some_and(|business| {
+                    business != stack.last_business_connection_id.as_deref()
+                })
+            {
+                return None;
+            }
+        }
+        Some((stack, ctx))
+    }
+
     fn active_intent(&self, intent_id: &str) -> Option<(&Stack, &Context)> {
         let ctx = self.contexts.get(intent_id)?;
         let stack = self.stacks.get(&ctx.stack_id)?;
@@ -131,6 +166,7 @@ pub struct DialogManager<S: Storage> {
     context: telers::Context,
     event: ChatEvent,
     target_stack: Option<String>,
+    foreground_scope: Option<Weak<()>>,
 }
 
 impl<S: Storage + Send + Sync> DialogManager<S> {
@@ -154,6 +190,7 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             context,
             event,
             target_stack: None,
+            foreground_scope: None,
         }
     }
 
@@ -297,7 +334,19 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         }
     }
 
+    fn check_scope(&self) -> Result<(), DialogError> {
+        if self
+            .foreground_scope
+            .as_ref()
+            .is_some_and(|scope| scope.strong_count() == 0)
+        {
+            return Err(DialogError::NoContext);
+        }
+        Ok(())
+    }
+
     async fn read_storage(&self) -> Result<DialogStorage, DialogError> {
+        self.check_scope()?;
         Ok(self
             .fsm
             .get_value::<_, DialogStorage>(STORAGE_KEY)
@@ -324,24 +373,52 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
 
     async fn load_storage(&self) -> Result<DialogStorage, DialogError> {
         let mut storage = self.read_storage().await?;
-        let target = self.target_stack.as_deref().or_else(|| match &self.event {
-            ChatEvent::DialogUpdateEvent(event) => event.stack_id.as_deref(),
-            ChatEvent::Message(message) if message.reply_to_message().is_some() => {
+        let target = match (self.target_stack.as_deref(), &self.event) {
+            (Some(stack), _) => Some(stack),
+            (_, ChatEvent::DialogUpdateEvent(event)) => event.stack_id.as_deref(),
+            (_, ChatEvent::Message(message)) if message.reply_to_message().is_some() => {
                 storage.message_stack(message, self.event_context().bot_id, None)
             }
-            ChatEvent::CallbackQuery(callback) => {
-                let intent_id = callback_intent_id(callback.data.as_deref()?)?;
-                let (_, ctx) = storage.active_intent(intent_id)?;
-                Some(ctx.stack_id.as_str())
+            (_, ChatEvent::CallbackQuery(callback)) => {
+                match callback.data.as_deref().and_then(callback_intent_id) {
+                    Some(id) => {
+                        let (stack, _) = storage
+                            .callback_context(callback, id)
+                            .ok_or(DialogError::NoContext)?;
+                        Some(stack.id.as_str())
+                    }
+                    None => None,
+                }
             }
             _ => None,
-        });
+        };
         storage.selected_stack = Some(target.unwrap_or(DEFAULT_STACK_ID).to_owned());
         Ok(storage)
     }
 
+    #[cfg(any(test, feature = "test-tools"))]
+    pub(crate) async fn test_context(
+        &self,
+        message_ids: &[i64],
+    ) -> Result<(Option<i64>, Option<Context>), DialogError> {
+        let storage = self.read_storage().await?;
+        for &id in message_ids.iter().rev() {
+            if let Some(ctx) = storage
+                .stacks
+                .values()
+                .find(|stack| stack.last_message_id == Some(id))
+                .and_then(Stack::last_intent_id)
+                .and_then(|intent| storage.contexts.get(intent))
+            {
+                return Ok((Some(id), Some(ctx.clone())));
+            }
+        }
+        Ok((None, storage.current_context().map(|(_, ctx)| ctx.clone())))
+    }
+
     /// Save dialog storage to FSM.
     async fn save_storage(&self, storage: DialogStorage) -> Result<(), DialogError> {
+        self.check_scope()?;
         self.fsm
             .set_value(STORAGE_KEY, storage)
             .await
@@ -788,7 +865,7 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             return Ok(false);
         };
         let storage = self.read_storage().await?;
-        let Some((stack, ctx)) = storage.active_intent(intent_id) else {
+        let Some((stack, ctx)) = storage.callback_context(&callback_query, intent_id) else {
             return Ok(false);
         };
         if self
@@ -797,28 +874,6 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             .is_some_and(|target| target != &ctx.stack_id)
         {
             return Ok(false);
-        }
-        if let (Some(expected_chat), Some(message)) =
-            (&stack.last_message_chat, &callback_query.message)
-        {
-            let (chat, message_id, business) = match message.as_ref() {
-                telers::types::MaybeInaccessibleMessage::Message(message) => (
-                    message.chat(),
-                    message.message_id(),
-                    Some(message.business_connection_id()),
-                ),
-                telers::types::MaybeInaccessibleMessage::InaccessibleMessage(message) => {
-                    (message.chat.as_ref(), message.message_id, None)
-                }
-            };
-            if chat.id() != expected_chat.id()
-                || stack.last_message_id != Some(message_id)
-                || business.is_some_and(|business| {
-                    business != stack.last_business_connection_id.as_deref()
-                })
-            {
-                return Ok(false);
-            }
         }
         debug!(callback_data = %data, "Handle dialog callback query");
         self.check_access(stack, Some(ctx), self.event_context())?;
@@ -1764,6 +1819,133 @@ mod tests {
         let ctx = other.current_context().await.unwrap();
         assert_eq!(ctx.state, "done");
         assert_eq!(ctx.dialog_data["name"], json!("Alice"));
+    }
+
+    #[tokio::test]
+    async fn stale_callback_cannot_update_the_replacement_dialog() {
+        let bot = test_bot();
+        let fsm = test_fsm(bot.id);
+        let registry = registry_with([text_dialog("menu", "Menu")]);
+        let manager = manager_for_event(fsm.clone(), registry.clone(), message_event("/start"));
+        let old = manager
+            .start(&bot, "menu", Value::default(), StartMode::Normal)
+            .await
+            .unwrap();
+        let new = manager
+            .start(&bot, "menu", Value::default(), StartMode::ResetStack)
+            .await
+            .unwrap();
+        let mut storage = manager.load_storage().await.unwrap();
+        let stack = storage.current_stack_mut();
+        stack.last_message_id = Some(20);
+        stack.last_message_chat = Some(ChatPrivate::new(TEST_CHAT_ID).into());
+        manager.save_storage(storage).await.unwrap();
+        let callback = |data: String, message_id: i64| {
+            let message: Message =
+                MessageText::new(message_id, 1, ChatPrivate::new(TEST_CHAT_ID), "Menu")
+                    .from(User::new(bot.id, true, "Bot"))
+                    .into();
+            let query = CallbackQuery::new("callback", test_user(), "instance")
+                .message(message)
+                .data(data);
+            manager_for_event(
+                fsm.clone(),
+                registry.clone(),
+                ChatEvent::CallbackQuery(query),
+            )
+        };
+        for stale in [
+            callback(format!("td:{}:submit", old.id), 20),
+            callback(format!("td:{}:submit", new.id), 19),
+        ] {
+            assert!(matches!(
+                stale.update(&bot, [("late", json!(true))], None).await,
+                Err(DialogError::NoContext)
+            ));
+            assert!(manager.dialog_data().await.unwrap().is_empty());
+        }
+        assert_eq!(
+            callback("custom".into(), 19)
+                .current_context()
+                .await
+                .unwrap()
+                .id,
+            new.id
+        );
+        callback(format!("td:{}:submit", new.id), 20)
+            .update(&bot, [("ok", json!(true))], None)
+            .await
+            .unwrap();
+        assert_eq!(manager.dialog_data().await.unwrap()["ok"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn start_hook_updates_selected_stack_when_command_replies_to_old_message() {
+        async fn init(
+            _: Context,
+            control: &dyn DialogControl,
+        ) -> Result<Option<ButtonAction>, DialogError> {
+            control
+                .update(DataMap::from([("ready".into(), json!(true))]), None)
+                .await?;
+            Ok(None)
+        }
+        let bot = test_bot();
+        let registry = registry_with([text_dialog("menu", "Menu").on_start(init)]);
+        let old: Message = MessageText::new(1, 1, ChatPrivate::new(TEST_CHAT_ID), "Old")
+            .from(User::new(bot.id, true, "Bot"))
+            .into();
+        let command = MessageText::new(2, 1, ChatPrivate::new(TEST_CHAT_ID), "/start")
+            .from(test_user())
+            .reply_to_message(old);
+        let manager = manager_for_event(
+            test_fsm(bot.id),
+            registry,
+            ChatEvent::Message(command.into()),
+        );
+        let orders = manager.clone().for_stack("orders");
+        let ctx = orders
+            .start(&bot, "menu", Value::default(), StartMode::ResetStack)
+            .await
+            .unwrap();
+        assert_eq!(ctx.dialog_data["ready"], json!(true));
+        assert_eq!(ctx.stack_id, "orders");
+        assert!(matches!(
+            orders.update(&bot, [("late", json!(true))], None).await,
+            Err(DialogError::NoContext)
+        ));
+        assert!(!manager.has_context().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_client_tracks_the_visible_stack_and_restores_its_parent() {
+        let open = Button::start(
+            "open",
+            "Open",
+            "child",
+            Value::default(),
+            StartMode::NewStack,
+        );
+        let menu = dialog([window(
+            "menu",
+            [
+                text("Menu"),
+                keyboard(InlineKeyboard::builder().row([open]).build()),
+            ],
+        )]);
+        let mut client = DialogTestClient::new(registry_with([
+            menu,
+            child_dialog(Button::done("close", "Close")),
+        ]));
+        client.start("menu").await.unwrap();
+        client.click("open").await.unwrap();
+        assert_eq!(client.text(), Some("Child"));
+        assert_eq!(client.state(), Some("child"));
+        assert!(client.has_button("close"));
+        client.click("close").await.unwrap();
+        assert_eq!(client.text(), Some("Menu"));
+        assert_eq!(client.state(), Some("menu"));
+        client.click("open").await.unwrap();
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{future::Future, sync::Arc};
 use telers::{
     client::Session,
     fsm::{EventIsolation, Storage},
@@ -58,6 +58,7 @@ where
     where
         Fut: Future<Output = Result<T, DialogError>>,
     {
+        self.manager.check_scope()?;
         let guard = self
             .isolation
             .lock(self.manager.fsm.key())
@@ -126,7 +127,7 @@ where
 
     /// Run several dialog operations under one FSM lock.
     ///
-    /// Use the supplied manager and bot only inside the callback. Calling a background
+    /// Manager clones expire when the callback ends. Calling a background
     /// operation for the same key here would wait for the lock you already hold.
     /// Changes made before an error are not rolled back.
     pub async fn fg<T>(
@@ -135,6 +136,8 @@ where
     ) -> Result<T, DialogError> {
         self.run_isolated(|_| async move {
             let mut manager = self.operation(DialogAction::Update, Data::default(), None);
+            let scope = Arc::new(());
+            manager.foreground_scope = Some(Arc::downgrade(&scope));
             operation(&mut manager, &self.bot).await
         })
         .await

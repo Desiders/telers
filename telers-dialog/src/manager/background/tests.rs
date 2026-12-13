@@ -228,6 +228,29 @@ async fn named_background_updates_preserve_default_stack_and_selector() {
 }
 
 #[tokio::test]
+async fn foreground_clones_expire_before_a_replacement_can_be_modified() {
+    let bot = test_bot();
+    let registry = registry_with([dialog([window("state", [text("State")])])]);
+    let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
+    let mut job = manager.background_for_stack(&bot, "orders", MemoryEventIsolation::new());
+    job.start("state", Value::default(), StartMode::Normal)
+        .await
+        .unwrap();
+    let saved = job
+        .fg(async |manager, _| Ok(manager.clone()))
+        .await
+        .unwrap();
+    job.start("state", Value::default(), StartMode::ResetStack)
+        .await
+        .unwrap();
+    assert!(matches!(
+        saved.set_widget_value("previous", json!(true)).await,
+        Err(DialogError::NoContext)
+    ));
+    assert!(job.current_context().await.unwrap().widget_data.is_empty());
+}
+
+#[tokio::test]
 async fn foreground_holds_the_stack_lock_across_dialog_and_widget_changes() {
     let bot = test_bot();
     let registry = registry_with([dialog([window("state", [text("State")])])]);
@@ -281,24 +304,35 @@ async fn foreground_releases_the_lock_on_error_and_cancellation() {
         .background(&bot, MemoryEventIsolation::new())
         .await
         .unwrap();
+    let mut saved = None;
     let result = job
         .fg(async |manager, _| {
+            saved = Some(manager.clone());
             manager.set_dialog_value("saved", json!(true)).await?;
             Err::<(), _>(DialogError::InvalidState("invalid".into()))
         })
         .await;
     assert!(matches!(result, Err(DialogError::InvalidState(_))));
 
+    assert!(matches!(
+        saved.unwrap().current_context().await,
+        Err(DialogError::NoContext)
+    ));
+
     let (entered, ready) = tokio::sync::oneshot::channel();
-    let task = job.fg(async move |_, _| {
-        entered.send(()).unwrap();
+    let task = job.fg(async move |manager, _| {
+        assert!(entered.send(manager.clone()).is_ok());
         std::future::pending::<Result<(), DialogError>>().await
     });
     let timeout = std::time::Duration::from_secs(2);
-    tokio::select! {
+    let expired = tokio::select! {
         result = task => panic!("unexpected foreground result: {result:?}"),
         result = tokio::time::timeout(timeout, ready) => result.unwrap().unwrap(),
-    }
+    };
+    assert!(matches!(
+        expired.current_context().await,
+        Err(DialogError::NoContext)
+    ));
     let ctx = tokio::time::timeout(timeout, job.current_context())
         .await
         .unwrap()
@@ -667,7 +701,7 @@ async fn noop_callback_refreshes_the_canonical_message_instead_of_clicked_older_
     );
     assert_eq!(actual[1].1["message_id"], json!(42));
     assert_eq!(
-        callback_manager
+        manager
             .load_storage()
             .await
             .unwrap()

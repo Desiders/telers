@@ -94,12 +94,9 @@ impl DialogTestClient {
         manager: &DialogManager<MemoryStorage>,
         result: Result<T, DialogError>,
     ) -> Result<T, DialogError> {
-        self.message = self.session.message();
-        self.context = match manager.current_context().await {
-            Ok(ctx) => Some(ctx),
-            Err(DialogError::NoContext) => None,
-            Err(err) => return Err(err),
-        };
+        let (id, context) = manager.test_context(&self.session.message_ids()).await?;
+        self.message = self.session.message(id);
+        self.context = context;
         result
     }
 
