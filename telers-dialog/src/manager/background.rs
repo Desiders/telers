@@ -124,6 +124,22 @@ where
         Ok(storage)
     }
 
+    /// Run several dialog operations under one FSM lock.
+    ///
+    /// Use the supplied manager and bot only inside the callback. Calling a background
+    /// operation for the same key here would wait for the lock you already hold.
+    /// Changes made before an error are not rolled back.
+    pub async fn fg<T>(
+        &self,
+        operation: impl AsyncFnOnce(&mut DialogManager<S>, &Bot<Client>) -> Result<T, DialogError>,
+    ) -> Result<T, DialogError> {
+        self.run_isolated(|_| async move {
+            let mut manager = self.operation(DialogAction::Update, Data::default(), None);
+            operation(&mut manager, &self.bot).await
+        })
+        .await
+    }
+
     pub async fn current_context(&self) -> Result<Context, DialogError> {
         self.run_isolated(|storage| async move {
             storage

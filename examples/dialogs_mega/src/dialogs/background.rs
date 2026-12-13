@@ -12,7 +12,7 @@ use telers::{
     Bot, Extension,
 };
 use telers_dialog::{
-    entities::{Context, DataMap},
+    entities::Context,
     widgets::{
         format_text, input, keyboard, text, Button, ButtonAction, InlineKeyboard, MessageInput,
         MessageInputContext,
@@ -107,14 +107,21 @@ pub async fn run(
         .intent_id(context.id)
         .build();
     tokio::spawn(async move {
-        for progress in [25, 50, 75, 100] {
+        loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             match background
-                .update(DataMap::from([("progress".into(), json!(progress))]), None)
+                .fg(async |manager, bot| {
+                    let ctx = manager.current_context().await?;
+                    let progress = ctx.dialog_value_as::<u32>("progress").unwrap_or_default() + 25;
+                    manager
+                        .update(bot, [("progress", json!(progress))], None)
+                        .await?;
+                    Ok(progress)
+                })
                 .await
             {
-                Ok(_) => {}
-                Err(DialogError::NoContext) => break,
+                Ok(progress) if progress < 100 => {}
+                Ok(_) | Err(DialogError::NoContext) => break,
                 Err(error) => {
                     tracing::error!(%error, "Background dialog update failed");
                     break;
