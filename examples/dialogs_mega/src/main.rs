@@ -11,7 +11,9 @@ use telers::{
     serialization::Value,
     Bot, Dispatcher, Router,
 };
-use telers_dialog::{DialogManager, DialogObserverExt, DialogRegistry, StartMode};
+use telers_dialog::{
+    BackgroundManagerFactory, DialogManager, DialogObserverExt, DialogRegistry, StartMode,
+};
 use tracing_subscriber::{fmt, layer::SubscriberExt as _, util::SubscriberInitExt as _, EnvFilter};
 
 type Manager = DialogManager<MemoryStorage>;
@@ -65,18 +67,14 @@ async fn main() {
         .init();
 
     let bot = Bot::from_env();
-    let storage = MemoryStorage::new();
     let registry = registry();
-    let isolation = MemoryEventIsolation::new();
+    let fsm = FSMContextMiddleware::new(MemoryStorage::new())
+        .strategy(UserInChat)
+        .isolation(MemoryEventIsolation::new());
+    let factory = BackgroundManagerFactory::new(bot.clone(), registry.clone(), fsm.clone());
 
     let router = Router::new("dialogs_mega")
-        .on_update(|observer| {
-            observer.register_outer_middleware(
-                FSMContextMiddleware::new(storage)
-                    .strategy(UserInChat)
-                    .isolation(isolation.clone()),
-            )
-        })
+        .on_update(|observer| observer.register_outer_middleware(fsm))
         .on_message(|observer| {
             observer
                 .register(Handler::new(handle_start).filter(CommandStart::default()))
@@ -92,7 +90,7 @@ async fn main() {
         .main_router(router.configure_default())
         .bot(bot)
         .extension(registry)
-        .extension(isolation)
+        .extension(factory)
         .allowed_updates([UpdateType::Message, UpdateType::CallbackQuery])
         .build();
 

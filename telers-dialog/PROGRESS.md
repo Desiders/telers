@@ -29,7 +29,7 @@ The reference is [aiogram-dialog at 0831da4](https://github.com/Tishka17/aiogram
 ## Design choices and known gaps
 
 - Share the FSM middleware's isolation instance with background jobs. All stacks for a storage key share one FSM value, so a lock per stack could lose concurrent writes. A bot-wide lock would also block unrelated conversations. Start the job in a separate task and return from the handler before awaiting updates.
-- Background operations target the current FSM scope. There is no implicit user or chat switching. Use distributed isolation when multiple workers share the same storage.
+- `BackgroundManagerFactory` targets a user and chat outside handlers. It uses the router's FSM strategy, destiny and isolation. The [job example](../examples/dialogs_mega/src/dialogs/background.rs) binds a named stack and intent to its topic and business connection. Use distributed isolation when multiple workers share the same storage.
 - Shared keyboards expose typed actions for checkbox, radio, toggle, multiselect, counter, time, calendar, pagination and list items. Setters use the current click context and return actions for the handler to apply. Raw data writes do not fire widget hooks. Window result handlers return actions. Manager-aware result handlers belong to the dialog.
 - Manager tests use `DialogTestClient` for navigation, text input and lifecycle hooks. Enable `test-tools` to use the same client in downstream tests. [Example tests](../examples/dialogs_mega/src/main.rs) cover input and inline callbacks. Media and dispatcher middleware are outside this client.
 - The Python HTML preview and diagram tools are outside the runtime.
@@ -44,7 +44,7 @@ All feature groups above have a runnable example. Reply to the progress message 
 
 ## Validation
 
-- `cargo test -p telers-dialog --lib` passes 455 tests with default features. `cargo test -p telers-dialog --all-features` passes 463 unit tests and 19 rustdoc examples. With `--features template`, the test client example is disabled and 18 rustdoc examples run.
+- `cargo test -p telers-dialog --lib` passes 458 tests with default features. `cargo test -p telers-dialog --all-features` passes 466 unit tests and 19 rustdoc examples. With `--features template`, the test client example is disabled and 18 rustdoc examples run.
 - The three `dialogs_mega` tests pass with default Serde and with `--no-default-features --features deser`.
 - `cargo check -p telers-dialog --all-features` and the all-features rustdoc build pass. Clippy passes with warnings denied for both packages and all targets using `--no-deps`. The core `telers` crate emits an existing unreachable-call warning in `command.rs`.
 - Telegram requests are checked with a mock session. Live bot polling was not exercised.

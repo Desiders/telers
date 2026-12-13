@@ -4,9 +4,10 @@ use std::sync::{
 };
 
 use telers::{
-    fsm::{EventIsolation, MemoryEventIsolation},
+    fsm::{EventIsolation, MemoryEventIsolation, MemoryStorage, StorageKey, Strategy},
+    middlewares::outer::FSMContext,
     serialization::{json, Value},
-    types::{CallbackQuery, ChatPrivate, Message, MessageText},
+    types::{CallbackQuery, ChatGroup, ChatPrivate, Message, MessageText, User},
 };
 
 use crate::{
@@ -27,11 +28,147 @@ use crate::{
         fn_text, keyboard, media, text, Button, ButtonAction, InlineKeyboard, MediaContentType,
         MediaId, MediaIdStorage, StaticMedia,
     },
-    window, DialogError,
+    window, BackgroundManagerFactory, DialogError,
 };
 
 const TRUE_RESPONSE: &str = r#"{"ok":true,"result":true}"#;
 const TEXT_RESPONSE: &str = r#"{"ok":true,"result":{"message_id":42,"date":1,"chat":{"id":10,"type":"private"},"text":"Refreshed"}}"#;
+
+#[tokio::test]
+async fn factory_drives_a_dialog_without_an_incoming_update() {
+    let bot = mock_bot(&[(200, TEXT_RESPONSE), (200, TEXT_RESPONSE)]);
+    let registry = registry_with([dialog([
+        window("waiting", [text("Waiting")]),
+        window("ready", [crate::widgets::format_text("Ready: {count}")]),
+    ])]);
+    let fsm = FSMContext::new(MemoryStorage::new()).isolation(MemoryEventIsolation::new());
+    let factory = BackgroundManagerFactory::new((*bot).clone(), registry, fsm);
+    let mut job = factory
+        .background(test_user(), ChatPrivate::new(10))
+        .build();
+    let ctx = job
+        .start("waiting", Value::default(), StartMode::Normal)
+        .await
+        .unwrap();
+    let resumed = factory
+        .background(test_user(), ChatPrivate::new(10))
+        .intent_id(ctx.id)
+        .build();
+    resumed
+        .update(
+            DataMap::from([("count".into(), json!(3))]),
+            Some(ShowMode::NoUpdate),
+        )
+        .await
+        .unwrap();
+    resumed
+        .switch_to("ready", Some(ShowMode::Edit))
+        .await
+        .unwrap();
+    assert_eq!(job.current_context().await.unwrap().state, "ready");
+    let sent = requests(&bot);
+    assert_eq!(sent[0].0, "sendMessage");
+    assert_eq!(sent[0].1["chat_id"], json!(10));
+    assert_eq!(sent[1].0, "editMessageText");
+    assert_eq!(sent[1].1["text"], json!("Ready: 3"));
+    job.done(None).await.unwrap();
+    assert!(matches!(
+        resumed.current_context().await,
+        Err(DialogError::NoContext)
+    ));
+}
+
+#[tokio::test]
+async fn factory_uses_middleware_key_and_rechecks_intent_after_locking() {
+    let bot = test_bot();
+    let registry = registry_with([dialog([window("state", [text("State")])])]);
+    let isolation = MemoryEventIsolation::new();
+    let fsm = FSMContext::new(MemoryStorage::new())
+        .strategy(Strategy::UserInThreadAndConnection)
+        .destiny("jobs")
+        .isolation(isolation.clone());
+    let mut key = StorageKey::new(bot.id, 10, 10, Some(7), Some("shop".into()));
+    key.destiny = "jobs";
+    let guard = isolation.lock(&key).await.unwrap();
+    let manager = manager_for_event(
+        fsm.resolve_context(bot.id, 10, 10, Some(7), Some("shop".into())),
+        registry.clone(),
+        message_event("/start"),
+    )
+    .for_stack("orders");
+    let ctx = manager
+        .start(&bot, "state", Value::default(), StartMode::Normal)
+        .await
+        .unwrap();
+    let factory = BackgroundManagerFactory::new(bot.clone(), registry, fsm);
+    let job = factory
+        .background(test_user(), ChatPrivate::new(10))
+        .thread_id(7)
+        .business_connection_id("shop")
+        .stack_id("orders")
+        .intent_id(ctx.id)
+        .build();
+    let update = job.update(
+        DataMap::from([("late".into(), json!(true))]),
+        Some(ShowMode::NoUpdate),
+    );
+    tokio::pin!(update);
+    tokio::select! {
+        biased;
+        result = &mut update => panic!("job bypassed the middleware lock: {result:?}"),
+        () = tokio::task::yield_now() => {}
+    }
+    manager
+        .start(&bot, "state", Value::default(), StartMode::ResetStack)
+        .await
+        .unwrap();
+    isolation.unlock(guard).await.unwrap();
+    assert!(matches!(update.await, Err(DialogError::NoContext)));
+    assert!(manager.dialog_data().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn factory_respects_access_in_a_shared_chat() {
+    let bot = test_bot();
+    let registry = registry_with([dialog([window("state", [text("State")])])]);
+    let fsm = FSMContext::new(MemoryStorage::new())
+        .strategy(Strategy::Chat)
+        .isolation(MemoryEventIsolation::new());
+    let chat = ChatGroup::new(-42);
+    let message: Message = MessageText::new(1, 1, chat.clone(), "/start")
+        .from(test_user())
+        .into();
+    let manager = manager_for_event(
+        fsm.resolve_context(bot.id, -42, 10, None, None),
+        registry.clone(),
+        ChatEvent::Message(message),
+    );
+    manager
+        .start_with_access_settings(
+            &bot,
+            "state",
+            Value::default(),
+            StartMode::Normal,
+            Some(crate::AccessSettings {
+                user_ids: vec![10],
+                custom: None,
+            }),
+        )
+        .await
+        .unwrap();
+    let factory = BackgroundManagerFactory::new(bot, registry, fsm);
+    let other = factory
+        .background(User::new(11, false, "other"), chat.clone())
+        .build();
+    assert!(matches!(
+        other.done(None).await,
+        Err(DialogError::AccessDenied {
+            user_id: 11
+        })
+    ));
+    let owner = factory.background(test_user(), chat).build();
+    assert_eq!(owner.current_context().await.unwrap().state, "state");
+}
 
 #[tokio::test]
 async fn named_background_updates_preserve_default_stack_and_selector() {
@@ -623,7 +760,7 @@ async fn stale_physical_callbacks_are_rejected_without_mutation_or_acknowledgeme
 }
 
 #[tokio::test]
-async fn pinned_background_cannot_move_a_conversation_back_to_its_old_destination() {
+async fn background_rejects_a_stack_that_moved_to_another_destination() {
     for (chat_id, thread_id, business) in [
         (20, None, None),
         (10, Some(7), None),
@@ -648,6 +785,12 @@ async fn pinned_background_cannot_move_a_conversation_back_to_its_old_destinatio
         stack.last_business_connection_id = business.map(Into::into);
         manager.save_storage(storage).await.unwrap();
 
+        let unpinned =
+            manager.background_for_stack(&bot, DEFAULT_STACK_ID, MemoryEventIsolation::new());
+        assert!(matches!(
+            unpinned.current_context().await,
+            Err(DialogError::NoContext)
+        ));
         assert!(matches!(
             background
                 .update(

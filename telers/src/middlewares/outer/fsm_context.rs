@@ -65,6 +65,13 @@ impl<S> FSMContext<S> {
 }
 
 impl<S, I> FSMContext<S, I> {
+    /// Share the configured isolation with jobs that access the same FSM storage.
+    #[inline]
+    #[must_use]
+    pub fn event_isolation(&self) -> &I {
+        &self.isolation
+    }
+
     #[inline]
     #[must_use]
     pub fn strategy(self, val: Strategy) -> Self {
@@ -109,49 +116,21 @@ where
 {
     #[must_use]
     fn resolve_event_context(&self, bot_id: i64, context: &RequestContext) -> Option<Context<S>> {
-        let user_id = context.get::<User>("event_user").map(|user| user.id);
-        let chat_id = context.get::<Chat>("event_chat").map(Chat::id);
-        let message_thread_id = context.get("event_message_thread_id").copied();
-        let business_connection_id = context.get("event_business_connection_id").cloned();
-
-        self.resolve_context(
+        let user_id = context.get::<User>("event_user")?.id;
+        let chat_id = context.get::<Chat>("event_chat").map_or(user_id, Chat::id);
+        Some(self.resolve_context(
             bot_id,
             chat_id,
             user_id,
-            message_thread_id,
-            business_connection_id,
-        )
+            context.get("event_message_thread_id").copied(),
+            context.get("event_business_connection_id").cloned(),
+        ))
     }
 
+    /// Resolve a conversation outside an update using this middleware's strategy and destiny.
+    /// Callers must acquire the configured isolation before modifying shared state.
     #[must_use]
-    fn resolve_context(
-        &self,
-        bot_id: i64,
-        chat_id: Option<i64>,
-        user_id: Option<i64>,
-        message_thread_id: Option<i64>,
-        business_connection_id: Option<String>,
-    ) -> Option<Context<S>> {
-        user_id.map(|user_id| {
-            let id_pair = self.strategy.apply(
-                chat_id.unwrap_or(user_id),
-                user_id,
-                message_thread_id,
-                business_connection_id,
-            );
-
-            self.get_context(
-                bot_id,
-                id_pair.chat_id,
-                id_pair.user_id,
-                id_pair.message_thread_id,
-                id_pair.business_connection_id,
-            )
-        })
-    }
-
-    #[must_use]
-    fn get_context(
+    pub fn resolve_context(
         &self,
         bot_id: i64,
         chat_id: i64,
@@ -159,14 +138,17 @@ where
         message_thread_id: Option<i64>,
         business_connection_id: Option<String>,
     ) -> Context<S> {
+        let ids = self
+            .strategy
+            .apply(chat_id, user_id, message_thread_id, business_connection_id);
         Context::new(
             self.storage.clone(),
             StorageKey {
                 bot_id,
-                chat_id,
-                user_id,
-                message_thread_id,
-                business_connection_id,
+                chat_id: ids.chat_id,
+                user_id: ids.user_id,
+                message_thread_id: ids.message_thread_id,
+                business_connection_id: ids.business_connection_id,
                 destiny: self.destiny,
             },
         )

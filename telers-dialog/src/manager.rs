@@ -26,7 +26,7 @@ const STORAGE_KEY: &str = "td_storage";
 mod background;
 mod control;
 
-pub use background::BackgroundManager;
+pub use background::{BackgroundManager, BackgroundManagerFactory};
 pub use control::DialogControl;
 use control::DialogRuntime;
 
