@@ -166,6 +166,12 @@ async fn factory_respects_access_in_a_shared_chat() {
             user_id: 11
         })
     ));
+    assert!(matches!(
+        other.fg(async |_, _| Ok(())).await,
+        Err(DialogError::AccessDenied {
+            user_id: 11
+        }),
+    ));
     let owner = factory.background(test_user(), chat).build();
     assert_eq!(owner.current_context().await.unwrap().state, "state");
 }
@@ -219,6 +225,85 @@ async fn named_background_updates_preserve_default_stack_and_selector() {
         manager.load_storage().await.unwrap().current_stack,
         DEFAULT_STACK_ID,
     );
+}
+
+#[tokio::test]
+async fn foreground_holds_the_stack_lock_across_dialog_and_widget_changes() {
+    let bot = test_bot();
+    let registry = registry_with([dialog([window("state", [text("State")])])]);
+    let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
+    let mut job = manager.background_for_stack(&bot, "jobs", MemoryEventIsolation::new());
+    let started = job
+        .start("state", Value::default(), StartMode::Normal)
+        .await
+        .unwrap();
+    let reader = job.current_context();
+    tokio::pin!(reader);
+
+    let id = job
+        .fg(async |manager, bot| {
+            let ctx = manager.current_context().await?;
+            manager.set_widget_value("page", json!(2)).await?;
+            tokio::select! {
+                biased;
+                result = &mut reader => panic!("read partial changes: {result:?}"),
+                () = tokio::task::yield_now() => {}
+            }
+            let page = manager.widget_data().await?["page"].clone();
+            manager
+                .update(bot, [("progress", page)], Some(ShowMode::NoUpdate))
+                .await?;
+            Ok(ctx.id)
+        })
+        .await
+        .unwrap();
+
+    let ctx = tokio::time::timeout(std::time::Duration::from_secs(2), reader)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(id, started.id);
+    assert_eq!(ctx.widget_data["page"], json!(2));
+    assert_eq!(ctx.dialog_data["progress"], json!(2));
+    assert!(!manager.has_context().await.unwrap());
+}
+
+#[tokio::test]
+async fn foreground_releases_the_lock_on_error_and_cancellation() {
+    let bot = test_bot();
+    let registry = registry_with([dialog([window("state", [text("State")])])]);
+    let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
+    manager
+        .start(&bot, "state", Value::default(), StartMode::Normal)
+        .await
+        .unwrap();
+    let job = manager
+        .background(&bot, MemoryEventIsolation::new())
+        .await
+        .unwrap();
+    let result = job
+        .fg(async |manager, _| {
+            manager.set_dialog_value("saved", json!(true)).await?;
+            Err::<(), _>(DialogError::InvalidState("invalid".into()))
+        })
+        .await;
+    assert!(matches!(result, Err(DialogError::InvalidState(_))));
+
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let task = job.fg(async move |_, _| {
+        entered.send(()).unwrap();
+        std::future::pending::<Result<(), DialogError>>().await
+    });
+    let timeout = std::time::Duration::from_secs(2);
+    tokio::select! {
+        result = task => panic!("unexpected foreground result: {result:?}"),
+        result = tokio::time::timeout(timeout, ready) => result.unwrap().unwrap(),
+    }
+    let ctx = tokio::time::timeout(timeout, job.current_context())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ctx.dialog_data["saved"], json!(true));
 }
 
 #[tokio::test]
@@ -314,6 +399,10 @@ async fn pinned_background_cannot_mutate_or_restart_a_closed_intent() {
 
     assert!(matches!(
         background.current_context().await,
+        Err(DialogError::NoContext),
+    ));
+    assert!(matches!(
+        background.fg(async |_, _| Ok(())).await,
         Err(DialogError::NoContext),
     ));
     assert!(matches!(

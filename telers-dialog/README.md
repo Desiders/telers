@@ -185,6 +185,8 @@ job.switch_to("paid", None).await?;
 
 Omit `stack_id` for the default stack. Omit `intent_id` to target the current top dialog or start a new one. [Pinned jobs](../examples/dialogs_mega/src/dialogs/background.rs) return `DialogError::NoContext` if their dialog closes, restarts or is covered. Jobs also reject a mismatched chat, topic or business connection.
 
+Use [`job.fg(...)`](../examples/dialogs_mega/src/dialogs/background.rs) to read and update dialog or widget data under one FSM lock. Inside the callback, use the supplied manager and bot. Keep delays outside the callback and call `show` or `update` when you want to refresh the window.
+
 A reply to the bot’s current dialog message goes to its stack in the same chat, topic and business connection. Dialog inputs ignore replies to older bot messages. Other messages and reply keyboards use the default stack. Inline callbacks target the stack that owns the active intent.
 
 ## Testing dialogs
