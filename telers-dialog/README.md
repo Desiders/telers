@@ -165,6 +165,8 @@ Use `.shared()` to keep a configured keyboard in a button handler. Return the ac
 
 Dialog `.on_start`, `.on_close`, and `.on_process_result_with_manager` handlers receive a borrowed `DialogControl`, so hooks can read or update the active context without depending on a storage or client type. Action-returning result hooks support declarative transitions.
 
+Use `manager.update(&bot, [("balance", json!(150))], None).await?` to merge fields into the active dialog and refresh its window. Pass `Some(ShowMode::NoUpdate)` to skip rendering. In hooks, [call `update` on `DialogControl`](../examples/dialogs_mega/src/dialogs/lifecycle.rs).
+
 Dialog getters run before window getters. Pass an async function to [`.getter(...)`](../examples/dialogs_mega/src/dialogs/data_getters.rs) to compute fields for rendering and callbacks without saving them to the FSM. `FormatText` supports nested paths such as `{profile[name]}` and `{items[0].title}`, plus escaped braces.
 
 `EventContext` exposes `bot_id`. To access the bot with its original session type, use `ctx.runtime_data::<Bot<Client>>(EVENT_BOT_KEY)` in a widget.

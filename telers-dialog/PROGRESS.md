@@ -7,6 +7,7 @@ Updated 2026-12-13
 - Register dialogs by state in a shared `DialogRegistry` dispatcher extension. Register commands before `setup_dialogs::<S>()`. It runs the context middleware before the manager middleware.
 - The FSM holds the stacks, contexts, access rules and message snapshots. Serde is the default. Enable `deser` for native Deser and keep the backend in sync with `telers`. Older stacks without a stored destination or render options still load.
 - Use `start`, `switch_to`, `next`, `back`, `done` and `done_with_result` for navigation. `Root` and `Exclusive` reset the target stack. `SingleTop` replaces a repeated dialog with a fresh intent, invalidating stale buttons and jobs.
+- `DialogManager::update`, `DialogControl::update` and background updates share one FSM read and at most one write per call. New fields persist even if delivery fails. The [color picker](../examples/dialogs_mega/src/dialogs/lifecycle.rs) updates its parent from the result hook.
 - The manager limits each stack to 100 dialogs. `reset_stack` discards its contexts and cleans up the last message without running lifecycle hooks.
 - Replies to the latest bot message select its stack by chat, message, thread and business connection within the current FSM key. Inputs ignore unmatched replies to this bot. Other messages use the default stack. Inline callbacks use `td:{intent_id}:{widget_id}[:payload]` and target the stack where that intent is on top. Reply keyboards apply to the entire chat and are limited to the default stack.
 - `EventContext` now carries `bot_id` independently of the session type. Widgets can retrieve the typed bot with `runtime_data::<Bot<Client>>(EVENT_BOT_KEY)`.
@@ -42,7 +43,7 @@ All feature groups above have a runnable example. Reply to the progress message 
 
 ## Validation
 
-- Both `cargo test -p telers-dialog --all-features` and `cargo test -p telers-dialog --features template` pass 460 unit tests and 18 rustdoc examples each.
+- Both `cargo test -p telers-dialog --all-features` and `cargo test -p telers-dialog --features template` pass 463 unit tests and 18 rustdoc examples each.
 - The `dialogs_mega` registry test passes with default Serde and with `--no-default-features --features deser`.
 - `cargo check -p telers-dialog --all-features` and the all-features rustdoc build pass. Clippy passes with warnings denied for both packages and all targets using `--no-deps`. The core `telers` crate emits an existing unreachable-call warning in `command.rs`.
 - Telegram requests are checked with a mock session. Live bot polling was not exercised.

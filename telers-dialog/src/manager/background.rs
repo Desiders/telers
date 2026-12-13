@@ -5,7 +5,7 @@ use telers::{
     Bot,
 };
 
-use super::DialogManager;
+use super::{DialogManager, DialogStorage};
 use crate::{
     entities::{
         ChatEvent, Context, Data, DataMap, DialogAction, DialogUpdateEvent, ShowMode, StartMode,
@@ -46,17 +46,20 @@ where
         }
     }
 
-    async fn run_isolated<T>(
+    async fn run_isolated<T, Fut>(
         &self,
-        operation: impl Future<Output = Result<T, DialogError>>,
-    ) -> Result<T, DialogError> {
+        operation: impl FnOnce(DialogStorage) -> Fut,
+    ) -> Result<T, DialogError>
+    where
+        Fut: Future<Output = Result<T, DialogError>>,
+    {
         let guard = self
             .isolation
             .lock(self.manager.fsm.key())
             .await
             .map_err(Into::into)?;
         let result = match self.check_target().await {
-            Ok(()) => operation.await,
+            Ok(storage) => operation(storage).await,
             Err(err) => Err(err),
         };
         let unlock = self.isolation.unlock(guard).await.map_err(Into::into);
@@ -85,7 +88,7 @@ where
         manager
     }
 
-    async fn check_target(&self) -> Result<(), DialogError> {
+    async fn check_target(&self) -> Result<DialogStorage, DialogError> {
         let storage = self.manager.load_storage().await?;
         let stack = storage.current_stack();
         let context = stack
@@ -118,11 +121,17 @@ where
             self.manager
                 .check_access(stack, context, self.manager.event_context())?;
         }
-        Ok(())
+        Ok(storage)
     }
 
     pub async fn current_context(&self) -> Result<Context, DialogError> {
-        self.run_isolated(self.manager.current_context()).await
+        self.run_isolated(|storage| async move {
+            storage
+                .current_context()
+                .map(|(_, ctx)| ctx.clone())
+                .ok_or(DialogError::NoContext)
+        })
+        .await
     }
 
     /// Merge data and refresh the bound dialog.
@@ -131,22 +140,21 @@ where
         data: DataMap,
         show_mode: Option<ShowMode>,
     ) -> Result<Option<i64>, DialogError> {
-        self.run_isolated(async {
+        self.run_isolated(|storage| async move {
             let manager = self.operation(
                 DialogAction::Update,
                 telers::serialization::to_value(&data).unwrap_or_default(),
                 show_mode,
             );
-            manager.extend_dialog_data(data).await?;
-            manager.show(&self.bot, show_mode).await
+            manager.refresh(&self.bot, storage, data, show_mode).await
         })
         .await
     }
 
     pub async fn show(&self, show_mode: Option<ShowMode>) -> Result<Option<i64>, DialogError> {
-        self.run_isolated(async {
+        self.run_isolated(|storage| async move {
             self.operation(DialogAction::Update, Data::default(), show_mode)
-                .show(&self.bot, show_mode)
+                .refresh(&self.bot, storage, DataMap::new(), show_mode)
                 .await
         })
         .await
@@ -158,7 +166,7 @@ where
         show_mode: Option<ShowMode>,
     ) -> Result<Option<i64>, DialogError> {
         let state = state.into();
-        self.run_isolated(async {
+        self.run_isolated(|_| async {
             let manager = self.operation(
                 DialogAction::Switch,
                 telers::serialization::json!({"state": state.clone()}),
@@ -171,7 +179,7 @@ where
     }
 
     pub async fn done(&self, result: Option<Data>) -> Result<Option<Context>, DialogError> {
-        self.run_isolated(async {
+        self.run_isolated(|_| async {
             let manager =
                 self.operation(DialogAction::Done, result.clone().unwrap_or_default(), None);
             match result {
@@ -192,7 +200,7 @@ where
         let state = state.into();
         let manager = self.operation(DialogAction::Start, data.clone(), None);
         let context = self
-            .run_isolated(manager.start(&self.bot, state, data, mode))
+            .run_isolated(|_| manager.start(&self.bot, state, data, mode))
             .await?;
         self.intent_id = Some(context.id.clone());
         self.manager = manager.background_event(context.stack_id.clone(), self.intent_id.clone());

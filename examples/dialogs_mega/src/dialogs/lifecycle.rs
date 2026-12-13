@@ -2,7 +2,7 @@
 
 use telers::serialization::{json, Value};
 use telers_dialog::{
-    entities::Context,
+    entities::{Context, DataMap},
     widgets::{format_text, keyboard, text, Button, ButtonAction, InlineKeyboard},
     window, Dialog, DialogControl, DialogError, ResultContext, StartMode,
 };
@@ -28,8 +28,10 @@ async fn receive_color(
     manager: &dyn DialogControl,
 ) -> Result<Option<ButtonAction>, DialogError> {
     let color = ctx.result().as_str().unwrap_or("Selection cancelled");
-    manager.set_dialog_value("selection", json!(color)).await?;
     manager.switch_to(SUMMARY).await?;
+    manager
+        .update(DataMap::from([("selection".into(), json!(color))]), None)
+        .await?;
     Ok(None)
 }
 

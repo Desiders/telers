@@ -66,6 +66,13 @@ impl DialogStorage {
         Some((stack, ctx))
     }
 
+    fn current_context_mut(&mut self) -> Option<(&mut Stack, &mut Context)> {
+        let id = self.selected_stack.as_ref().unwrap_or(&self.current_stack);
+        let stack = self.stacks.get_mut(id)?;
+        let ctx = self.contexts.get_mut(stack.last_intent_id()?)?;
+        Some((stack, ctx))
+    }
+
     fn message_stack<'a>(
         &'a self,
         message: &Message,
@@ -1150,14 +1157,8 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             .collect();
         debug!(keys = entries.len(), "Extend dialog data");
         let mut storage = self.load_storage().await?;
-        let stack = storage.current_stack_mut();
-        let id = stack
-            .last_intent_id()
-            .ok_or(DialogError::NoContext)?
-            .to_string();
-        let ctx = storage
-            .contexts
-            .get_mut(&id)
+        let (_, ctx) = storage
+            .current_context_mut()
             .ok_or(DialogError::NoContext)?;
         ctx.dialog_data.extend(entries);
         self.save_storage(storage).await?;
@@ -1182,18 +1183,44 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             .collect();
         debug!(keys = entries.len(), "Extend widget data");
         let mut storage = self.load_storage().await?;
-        let stack = storage.current_stack_mut();
-        let id = stack
-            .last_intent_id()
-            .ok_or(DialogError::NoContext)?
-            .to_string();
-        let ctx = storage
-            .contexts
-            .get_mut(&id)
+        let (_, ctx) = storage
+            .current_context_mut()
             .ok_or(DialogError::NoContext)?;
         ctx.widget_data.extend(entries);
         self.save_storage(storage).await?;
         Ok(())
+    }
+
+    /// Merge entries into the active dialog and refresh its current window.
+    ///
+    /// The data is saved even if rendering or delivery fails. With [`ShowMode::NoUpdate`],
+    /// only the data changes. Returns the last dialog message id, if any.
+    ///
+    /// # Errors
+    /// Returns context, access, storage, rendering or delivery errors.
+    pub async fn update<Client, I, K>(
+        &self,
+        bot: &Bot<Client>,
+        entries: I,
+        show_mode: Option<ShowMode>,
+    ) -> Result<Option<i64>, DialogError>
+    where
+        Client: Session,
+        I: IntoIterator<Item = (K, Data)>,
+        K: Into<String>,
+    {
+        let data = entries
+            .into_iter()
+            .map(|(key, value)| (key.into(), value))
+            .collect();
+        let storage = match &self.event {
+            ChatEvent::Message(message) => self
+                .load_message_storage(message)
+                .await?
+                .ok_or(DialogError::NoContext)?,
+            _ => self.load_storage().await?,
+        };
+        self.refresh(bot, storage, data, show_mode).await
     }
 
     /// Render and show current dialog.
@@ -1210,14 +1237,43 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         bot: &Bot<Client>,
         show_mode: Option<ShowMode>,
     ) -> Result<Option<i64>, DialogError> {
+        let storage = self.load_storage().await?;
+        self.refresh(bot, storage, DataMap::new(), show_mode).await
+    }
+
+    async fn refresh<Client: Session>(
+        &self,
+        bot: &Bot<Client>,
+        mut storage: DialogStorage,
+        data: DataMap,
+        show_mode: Option<ShowMode>,
+    ) -> Result<Option<i64>, DialogError> {
+        let (stack, ctx) = storage
+            .current_context_mut()
+            .ok_or(DialogError::NoContext)?;
+        self.check_access(stack, Some(ctx), self.event_context())?;
+        let changed = !data.is_empty();
+        ctx.dialog_data.extend(data);
+        let previous = stack.last_message_id;
+        let result = self.render_message(bot, stack, ctx, show_mode).await;
+        if changed || matches!(result, Ok(Some(_))) {
+            self.save_storage(storage).await?;
+        }
+        result.map(|id| id.or(previous))
+    }
+
+    async fn render_message<Client: Session>(
+        &self,
+        bot: &Bot<Client>,
+        stack: &mut Stack,
+        ctx: &Context,
+        show_mode: Option<ShowMode>,
+    ) -> Result<Option<i64>, DialogError> {
         debug!(show_mode = ?show_mode, "Render and show current dialog");
         let event_ctx = self.event_context();
-        let mut storage = self.load_storage().await?;
-        let (stack, ctx) = storage.current_context().ok_or(DialogError::NoContext)?;
-        self.check_access(stack, Some(ctx), event_ctx)?;
         let override_mode = show_mode.unwrap_or(self.show_mode);
         if override_mode == ShowMode::NoUpdate {
-            return Ok(stack.last_message_id);
+            return Ok(None);
         }
         let dialog = self.resolve_dialog(&ctx.state)?;
         let render_ctx = dialog
@@ -1235,7 +1291,7 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             msg.show_mode = self.calc_default_show_mode(stack, event_ctx);
         }
         if msg.show_mode == ShowMode::NoUpdate {
-            return Ok(stack.last_message_id);
+            return Ok(None);
         }
         if stack.id != DEFAULT_STACK_ID
             && msg.reply_markup.as_ref().is_some_and(|markup| {
@@ -1282,27 +1338,18 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
                 );
             }
         }
-        let stack = storage.current_stack_mut();
         stack.last_message_id = Some(new_old.message_id);
-        stack.last_message_chat = Some(new_old.chat.clone());
+        stack.last_message_chat = Some(new_old.chat);
         stack.last_message_thread_id = new_old.message_thread_id;
-        stack
-            .last_business_connection_id
-            .clone_from(&new_old.business_connection_id);
-        stack.last_text.clone_from(&new_old.text);
-        stack.last_parse_mode.clone_from(&new_old.parse_mode);
-        stack
-            .last_media_options
-            .clone_from(&new_old.media_options_value);
+        stack.last_business_connection_id = new_old.business_connection_id;
+        stack.last_text = new_old.text;
+        stack.last_parse_mode = new_old.parse_mode;
+        stack.last_media_options = new_old.media_options_value;
         stack.last_reply_markup_type = new_old.reply_markup_type;
-        stack
-            .last_reply_markup
-            .clone_from(&new_old.reply_markup_value);
-        stack
-            .last_link_preview_options
-            .clone_from(&new_old.link_preview_options_value);
-        stack.last_media_id = new_old.media_file_id.as_deref().map(ToOwned::to_owned);
-        stack.last_media_unique_id = new_old.media_unique_id.as_deref().map(ToOwned::to_owned);
+        stack.last_reply_markup = new_old.reply_markup_value;
+        stack.last_link_preview_options = new_old.link_preview_options_value;
+        stack.last_media_id = new_old.media_file_id.map(String::from);
+        stack.last_media_unique_id = new_old.media_unique_id.map(String::from);
         stack.last_media_content_type = new_old.media_content_type;
         stack.has_protected_content = new_old.has_protected_content;
         stack.message_type = new_old.message_type;
@@ -1313,7 +1360,6 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             message_id = new_old.message_id,
             "Updated last dialog message snapshot"
         );
-        self.save_storage(storage).await?;
         Ok(Some(new_old.message_id))
     }
 }
@@ -1739,6 +1785,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn update_merges_before_render_and_preserves_the_active_intent() {
+        use crate::message_manager::tests::{mock_bot, requests};
+        let bot = mock_bot(&[(
+            200,
+            r#"{"ok":true,"result":{"message_id":42,"date":1,"chat":{"id":10,"type":"private"},"text":"Alice 2"}}"#,
+        )]);
+        let registry = registry_with([dialog([window(
+            "profile",
+            [crate::widgets::format_text("{name} {balance}")],
+        )])]);
+        let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/profile"));
+        assert!(matches!(
+            manager.update(&bot, [("balance", json!(1))], None).await,
+            Err(DialogError::NoContext)
+        ));
+        let initial = manager
+            .start(&bot, "profile", Value::default(), StartMode::Normal)
+            .await
+            .unwrap();
+        manager
+            .extend_dialog_data([("name", json!("Alice")), ("balance", json!(1))])
+            .await
+            .unwrap();
+        let id = manager
+            .update(&bot, [("balance", json!(2))], Some(ShowMode::Send))
+            .await
+            .unwrap();
+        assert_eq!(id, Some(42));
+        assert_eq!(requests(&bot)[0].1["text"], json!("Alice 2"));
+        let id = manager
+            .update(&bot, [("balance", json!(3))], Some(ShowMode::NoUpdate))
+            .await
+            .unwrap();
+        assert_eq!(id, Some(42));
+        assert_eq!(requests(&bot).len(), 1);
+        let storage = manager.load_storage().await.unwrap();
+        let (stack, ctx) = storage.current_context().unwrap();
+        assert_eq!(ctx.id, initial.id);
+        assert_eq!(ctx.state, initial.state);
+        assert_eq!(ctx.dialog_data["balance"], json!(3));
+        assert_eq!(stack.last_text.as_deref(), Some("Alice 2"));
+    }
+
+    #[tokio::test]
+    async fn failed_update_keeps_new_data_and_previous_message() {
+        use crate::message_manager::tests::mock_bot;
+        let bot = mock_bot(&[(
+            403,
+            r#"{"ok":false,"error_code":403,"description":"Forbidden: bot was blocked by the user"}"#,
+        )]);
+        let registry = registry_with([text_dialog("main", "Main")]);
+        let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
+        manager
+            .start(&bot, "main", Value::default(), StartMode::Normal)
+            .await
+            .unwrap();
+        prime_last_message(&manager, 20).await;
+        assert!(manager
+            .update(&bot, [("balance", json!(7))], Some(ShowMode::Send))
+            .await
+            .is_err());
+        let storage = manager.load_storage().await.unwrap();
+        let (stack, ctx) = storage.current_context().unwrap();
+        assert_eq!(ctx.dialog_data["balance"], json!(7));
+        assert_eq!(stack.last_message_id, Some(20));
+        assert_eq!(stack.last_text.as_deref(), Some("seed"));
+    }
+
+    #[tokio::test]
     async fn handle_message_applies_message_input_actions() {
         let bot = test_bot();
         let fsm = test_fsm(bot.id);
@@ -2049,6 +2164,38 @@ mod tests {
         let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
         manager.set_show_mode(ShowMode::Auto);
         prime_last_message(&manager, 202).await;
+
+        manager
+            .start(&bot, "ready", Value::default(), StartMode::Normal)
+            .await
+            .unwrap();
+
+        assert_eq!(renders.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            manager.dialog_data().await.unwrap().get("initialized"),
+            Some(&json!(true)),
+        );
+    }
+
+    #[tokio::test]
+    async fn update_in_start_hook_renders_only_once() {
+        async fn initialize(
+            _ctx: Context,
+            manager: &dyn DialogControl,
+        ) -> Result<Option<ButtonAction>, DialogError> {
+            manager
+                .update(DataMap::from([("initialized".into(), json!(true))]), None)
+                .await?;
+            Ok(None)
+        }
+        let bot = test_bot();
+        let renders = Arc::new(AtomicUsize::new(0));
+        let registry =
+            registry_with([
+                dialog([counting_window("ready", "Ready", renders.clone())]).on_start(initialize)
+            ]);
+        let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
+        manager.set_show_mode(ShowMode::Auto);
 
         manager
             .start(&bot, "ready", Value::default(), StartMode::Normal)
@@ -2530,6 +2677,17 @@ mod tests {
             Err(DialogError::AccessDenied { .. })
         ));
         assert!(private_manager.has_context().await.unwrap());
+        assert!(matches!(
+            group_mgr
+                .update(&bot, [("denied", json!(true))], Some(ShowMode::NoUpdate))
+                .await,
+            Err(DialogError::AccessDenied { .. })
+        ));
+        assert!(!private_manager
+            .dialog_data()
+            .await
+            .unwrap()
+            .contains_key("denied"));
         let err = group_mgr
             .handle_message(&bot, group_msg)
             .await

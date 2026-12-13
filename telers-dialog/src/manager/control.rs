@@ -80,6 +80,19 @@ pub trait DialogControl: Send + Sync {
     /// Discard the selected stack without invoking result handlers.
     async fn reset_stack(&self) -> Result<(), DialogError>;
 
+    /// Merge data and refresh the current window.
+    ///
+    /// # Errors
+    /// Returns storage, access, or rendering errors.
+    async fn update(
+        &self,
+        data: DataMap,
+        show_mode: Option<ShowMode>,
+    ) -> Result<Option<i64>, DialogError> {
+        self.extend_dialog_data(data).await?;
+        self.show(show_mode).await
+    }
+
     /// # Errors
     /// Returns storage, access, or rendering errors.
     async fn show(&self, show_mode: Option<ShowMode>) -> Result<Option<i64>, DialogError>;
@@ -177,6 +190,16 @@ impl<S: Storage + Send + Sync, Client: Session> DialogControl for DialogRuntime<
         let context = self.manager.done_inner(self.bot, None, result).await?;
         self.shown.store(true, Ordering::Relaxed);
         Ok(context)
+    }
+
+    async fn update(
+        &self,
+        data: DataMap,
+        show_mode: Option<ShowMode>,
+    ) -> Result<Option<i64>, DialogError> {
+        let message_id = self.manager.update(self.bot, data, show_mode).await?;
+        self.shown.store(true, Ordering::Relaxed);
+        Ok(message_id)
     }
 
     async fn show(&self, show_mode: Option<ShowMode>) -> Result<Option<i64>, DialogError> {
