@@ -20,6 +20,7 @@ use telers::{
 };
 use tracing::{debug, error, trace, warn};
 
+const STACK_LIMIT: usize = 100;
 const STORAGE_KEY: &str = "td_storage";
 
 mod background;
@@ -63,6 +64,45 @@ impl DialogStorage {
         let stack = self.current_stack()?;
         let ctx = self.contexts.get(stack.last_intent_id()?)?;
         Some((stack, ctx))
+    }
+
+    fn message_stack<'a>(
+        &'a self,
+        message: &Message,
+        bot_id: i64,
+        target: Option<&'a str>,
+    ) -> Option<&'a str> {
+        let Some(reply) = message
+            .reply_to_message()
+            .filter(|reply| reply.from().is_some_and(|user| user.id == bot_id))
+        else {
+            return Some(target.unwrap_or(DEFAULT_STACK_ID));
+        };
+        if reply.chat().id() != message.chat().id() {
+            return None;
+        }
+        let stack = self.stacks.values().find(|stack| {
+            stack.last_message_id == Some(reply.message_id())
+                && stack
+                    .last_message_chat
+                    .as_ref()
+                    .is_some_and(|chat| chat.id() == message.chat().id())
+                && stack.last_message_thread_id == message.message_thread_id()
+                && stack.last_business_connection_id.as_deref() == message.business_connection_id()
+                && !stack.is_empty()
+        })?;
+        target
+            .is_none_or(|id| id == stack.id)
+            .then_some(stack.id.as_str())
+    }
+
+    fn finish_stack(&mut self, id: &str) {
+        let stack = self.current_stack_mut();
+        if stack.is_empty() && id != DEFAULT_STACK_ID && stack.access_settings.is_none() {
+            self.stacks.remove(id);
+        } else {
+            stack.clear_last_message();
+        }
     }
 
     fn active_intent(&self, intent_id: &str) -> Option<(&Stack, &Context)> {
@@ -259,10 +299,29 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             .unwrap_or_default())
     }
 
+    async fn load_message_storage(
+        &self,
+        message: &Message,
+    ) -> Result<Option<DialogStorage>, DialogError> {
+        let mut storage = self.read_storage().await?;
+        let Some(target) = storage.message_stack(
+            message,
+            self.event_context().bot_id,
+            self.target_stack.as_deref(),
+        ) else {
+            return Ok(None);
+        };
+        storage.selected_stack = Some(target.to_owned());
+        Ok(Some(storage))
+    }
+
     async fn load_storage(&self) -> Result<DialogStorage, DialogError> {
         let mut storage = self.read_storage().await?;
         let target = self.target_stack.as_deref().or_else(|| match &self.event {
             ChatEvent::DialogUpdateEvent(event) => event.stack_id.as_deref(),
+            ChatEvent::Message(message) if message.reply_to_message().is_some() => {
+                storage.message_stack(message, self.event_context().bot_id, None)
+            }
             ChatEvent::CallbackQuery(callback) => {
                 let intent_id = callback_intent_id(callback.data.as_deref()?)?;
                 let (_, ctx) = storage.active_intent(intent_id)?;
@@ -320,6 +379,37 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         for id in ids {
             storage.contexts.remove(&id);
         }
+    }
+
+    /// Discard the selected stack without running close or result handlers.
+    ///
+    /// # Errors
+    /// Returns access, storage or message cleanup errors.
+    pub async fn reset_stack<Client: Session>(&self, bot: &Bot<Client>) -> Result<(), DialogError> {
+        let mut storage = match &self.event {
+            ChatEvent::Message(message) => {
+                let Some(storage) = self.load_message_storage(message).await? else {
+                    return Ok(());
+                };
+                storage
+            }
+            _ => self.load_storage().await?,
+        };
+        let Some(stack) = storage.current_stack() else {
+            return Ok(());
+        };
+        let event = self.event_context();
+        let ctx = stack
+            .last_intent_id()
+            .and_then(|id| storage.contexts.get(id));
+        self.check_access(stack, ctx, event)?;
+        let id = stack.id.clone();
+        let old_message = self.get_last_message(stack, event);
+        let mode = self.calc_show_mode(stack, event);
+        Self::clear_current_stack(&mut storage);
+        storage.finish_stack(&id);
+        self.save_storage(storage).await?;
+        MessageManager::close_message(bot, mode, old_message.as_ref()).await
     }
 
     /// Check whether current stack has context.
@@ -382,6 +472,12 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
                     if mode != StartMode::NewStack {
                         needs_show = false;
                     }
+                    outcome.handled = true;
+                    outcome.already_shown = true;
+                }
+                ButtonAction::ResetStack => {
+                    self.reset_stack(bot).await?;
+                    needs_show = false;
                     outcome.handled = true;
                     outcome.already_shown = true;
                 }
@@ -556,7 +652,11 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
                 storage.selected_stack = Some(stack_id);
             }
         }
-        let mut ctx = storage.current_stack_mut().push(state, data);
+        let stack = storage.current_stack_mut();
+        if stack.intents.len() >= STACK_LIMIT {
+            return Err(DialogError::StackOverflow);
+        }
+        let mut ctx = stack.push(state, data);
         ctx.access_settings = access_settings.or(inherited_access);
         debug!(context_id = %ctx.id, state = %ctx.state, "Pushed new dialog context");
         storage.contexts.insert(ctx.id.clone(), ctx.clone());
@@ -744,7 +844,9 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
         message: Message,
     ) -> Result<bool, DialogError> {
         debug!(message_id = message.message_id(), "Handle dialog message");
-        let storage = self.load_storage().await?;
+        let Some(storage) = self.load_message_storage(&message).await? else {
+            return Ok(false);
+        };
         let Some((stack, ctx)) = storage.current_context() else {
             trace!("Ignoring message because no active dialog context exists");
             return Ok(false);
@@ -755,7 +857,9 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             trace!(state = %ctx.state, "Message does not belong to current dialog");
             return Ok(false);
         };
-        self.apply_button_action(bot, action)
+        self.clone()
+            .for_stack(ctx.stack_id.clone())
+            .apply_button_action(bot, action)
             .await
             .map(|outcome| outcome.handled)
     }
@@ -867,12 +971,7 @@ impl<S: Storage + Send + Sync> DialogManager<S> {
             .and_then(|id| storage.contexts.get(id))
             .cloned();
         if parent_ctx.is_none() {
-            let stack = storage.current_stack_mut();
-            if stack.is_empty() && stack.id != DEFAULT_STACK_ID && stack.access_settings.is_none() {
-                storage.stacks.remove(&closing_ctx.stack_id);
-            } else {
-                stack.clear_last_message();
-            }
+            storage.finish_stack(&closing_ctx.stack_id);
         }
         self.save_storage(storage).await?;
 
@@ -1467,6 +1566,12 @@ mod tests {
             .expect("start main");
 
         let mut storage = manager.load_storage().await.expect("load storage");
+        let top = storage.current_stack_mut().pop().unwrap();
+        for _ in 1..super::STACK_LIMIT {
+            let ctx = storage.current_stack_mut().push("main", Value::default());
+            storage.contexts.insert(ctx.id.clone(), ctx);
+        }
+        storage.current_stack_mut().intents.push(top);
         let ctx = storage.contexts.get_mut(&first.id).expect("context");
         ctx.dialog_data.insert("dialog".into(), json!(1));
         ctx.widget_data.insert("widget".into(), json!(2));
@@ -1527,6 +1632,110 @@ mod tests {
             .await
             .expect_err("exclusive dialog must block other dialogs");
         assert!(matches!(err, DialogError::ExclusiveDialogActive));
+    }
+
+    #[tokio::test]
+    async fn stack_limit_allows_reset_and_independent_stacks() {
+        let bot = test_bot();
+        let manager = manager_for_event(
+            test_fsm(bot.id),
+            registry_with([text_dialog("main", "Main")]),
+            message_event("/start"),
+        );
+        let mut storage = manager.load_storage().await.unwrap();
+        for _ in 0..super::STACK_LIMIT - 1 {
+            let ctx = storage.current_stack_mut().push("main", Value::default());
+            storage.contexts.insert(ctx.id.clone(), ctx);
+        }
+        manager.save_storage(storage).await.unwrap();
+        let top = manager
+            .start(&bot, "main", Value::default(), StartMode::Normal)
+            .await
+            .unwrap();
+        assert!(matches!(
+            manager
+                .start(&bot, "main", Value::default(), StartMode::Normal)
+                .await,
+            Err(DialogError::StackOverflow)
+        ));
+        assert_eq!(manager.current_context().await.unwrap().id, top.id);
+        let other = manager
+            .start(&bot, "main", Value::default(), StartMode::NewStack)
+            .await
+            .unwrap();
+        let separate = manager.clone().for_stack(other.stack_id);
+        manager
+            .start(&bot, "main", Value::default(), StartMode::ResetStack)
+            .await
+            .unwrap();
+        assert_eq!(manager.load_storage().await.unwrap().contexts.len(), 2);
+        manager
+            .start(&bot, "main", Value::default(), StartMode::Normal)
+            .await
+            .unwrap();
+        manager
+            .apply_button_action(&bot, ButtonAction::reset_stack())
+            .await
+            .unwrap();
+        manager.reset_stack(&bot).await.unwrap();
+        assert!(!manager.has_context().await.unwrap());
+        assert_eq!(separate.current_context().await.unwrap().id, other.id);
+        separate.reset_stack(&bot).await.unwrap();
+        let storage = manager.load_storage().await.unwrap();
+        assert!(storage.contexts.is_empty());
+        assert_eq!(storage.stacks.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn replies_target_only_the_current_message_of_the_addressed_stack() {
+        let bot = test_bot();
+        let registry = registry_with([dialog([
+            window(
+                "ask",
+                [text("Name?"), input(MessageInput::new(store_input_name))],
+            ),
+            window("done", [text("Done")]),
+        ])]);
+        let fsm = test_fsm(bot.id);
+        let manager = manager_for_event(fsm.clone(), registry.clone(), message_event("/start"));
+        let other = manager.clone().for_stack("other");
+        for (target, id) in [(&manager, 20), (&other, 21)] {
+            target
+                .start(&bot, "ask", Value::default(), StartMode::Normal)
+                .await
+                .unwrap();
+            let mut storage = target.load_storage().await.unwrap();
+            let stack = storage.current_stack_mut();
+            stack.last_message_id = Some(id);
+            stack.last_message_chat = Some(ChatPrivate::new(TEST_CHAT_ID).into());
+            target.save_storage(storage).await.unwrap();
+        }
+        for (id, thread, handled) in [(19, None, false), (21, Some(99), false), (21, None, true)] {
+            let reply: Message = MessageText::new(id, 1, ChatPrivate::new(TEST_CHAT_ID), "Name?")
+                .from(User::new(bot.id, true, "Bot"))
+                .into();
+            let message = MessageText::new(22, 1, ChatPrivate::new(TEST_CHAT_ID), "Alice")
+                .from(test_user())
+                .reply_to_message(reply);
+            let message: Message = match thread {
+                Some(id) => message.message_thread_id(id),
+                None => message,
+            }
+            .into();
+            let input = manager_for_event(
+                fsm.clone(),
+                registry.clone(),
+                ChatEvent::Message(message.clone()),
+            );
+            assert_eq!(input.handle_message(&bot, message).await.unwrap(), handled);
+            if !handled {
+                input.reset_stack(&bot).await.unwrap();
+            }
+            assert_eq!(manager.current_context().await.unwrap().state, "ask");
+        }
+        let ctx = other.current_context().await.unwrap();
+        assert_eq!(ctx.state, "done");
+        assert_eq!(ctx.dialog_data["name"], json!("Alice"));
     }
 
     #[tokio::test]
@@ -2316,6 +2525,11 @@ mod tests {
             group_event,
         );
 
+        assert!(matches!(
+            group_mgr.reset_stack(&bot).await,
+            Err(DialogError::AccessDenied { .. })
+        ));
+        assert!(private_manager.has_context().await.unwrap());
         let err = group_mgr
             .handle_message(&bot, group_msg)
             .await

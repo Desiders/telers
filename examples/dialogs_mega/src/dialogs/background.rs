@@ -7,12 +7,15 @@ use telers::{
     event::telegram::HandlerResult,
     fsm::{MemoryEventIsolation, MemoryStorage},
     serialization::{json, Value},
-    types::Message,
+    types::{Message, MessageText},
     Bot, Extension,
 };
 use telers_dialog::{
     entities::{Context, DataMap},
-    widgets::{format_text, keyboard, text, Button, ButtonAction, InlineKeyboard},
+    widgets::{
+        format_text, input, keyboard, text, Button, ButtonAction, InlineKeyboard, MessageInput,
+        MessageInputContext,
+    },
     window, AccessSettings, Dialog, DialogControl, DialogError, DialogManager, LaunchMode,
     StartMode,
 };
@@ -26,8 +29,15 @@ async fn initialize(
     _context: Context,
     manager: &dyn DialogControl,
 ) -> Result<Option<ButtonAction>, DialogError> {
+    manager
+        .set_dialog_value("job", json!("Background work"))
+        .await?;
     manager.set_dialog_value("progress", json!(0)).await?;
     Ok(None)
+}
+
+async fn rename(_ctx: MessageInputContext, message: MessageText) -> ButtonAction {
+    ButtonAction::set_dialog_value("job", message.text.to_string())
 }
 
 pub fn dialog() -> impl Dialog {
@@ -45,10 +55,15 @@ pub fn dialog() -> impl Dialog {
         window(
             PROGRESS,
             [
-                format_text("Background work: {progress}%\nClose this message to stop updates."),
+                format_text("{job}: {progress}%\nReply to this message to rename the job."),
+                input(MessageInput::new(rename)),
                 keyboard(
                     InlineKeyboard::builder()
-                        .row([Button::done("close", "Close")])
+                        .row([Button::action(
+                            "close",
+                            "Stop and close",
+                            ButtonAction::reset_stack(),
+                        )])
                         .build(),
                 ),
             ],

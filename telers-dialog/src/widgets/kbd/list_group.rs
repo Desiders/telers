@@ -171,6 +171,7 @@ fn scope_action_in_context(
             mode: StartMode::Normal | StartMode::ResetStack,
             ..
         }
+        | ButtonAction::ResetStack
         | ButtonAction::Done
         | ButtonAction::DoneWithResult(_)) => {
             *scoped = false;

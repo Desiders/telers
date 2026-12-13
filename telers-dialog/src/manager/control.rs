@@ -77,6 +77,9 @@ pub trait DialogControl: Send + Sync {
     /// Returns storage, lifecycle-hook, or rendering errors.
     async fn done(&self, result: Option<Data>) -> Result<Option<Context>, DialogError>;
 
+    /// Discard the selected stack without invoking result handlers.
+    async fn reset_stack(&self) -> Result<(), DialogError>;
+
     /// # Errors
     /// Returns storage, access, or rendering errors.
     async fn show(&self, show_mode: Option<ShowMode>) -> Result<Option<i64>, DialogError>;
@@ -162,6 +165,12 @@ impl<S: Storage + Send + Sync, Client: Session> DialogControl for DialogRuntime<
         let context = self.manager.start(self.bot, state, data, mode).await?;
         self.shown.store(true, Ordering::Relaxed);
         Ok(context)
+    }
+
+    async fn reset_stack(&self) -> Result<(), DialogError> {
+        self.manager.reset_stack(self.bot).await?;
+        self.shown.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     async fn done(&self, result: Option<Data>) -> Result<Option<Context>, DialogError> {
