@@ -81,6 +81,8 @@ mod manager;
 mod message_manager;
 mod registry;
 mod setup;
+#[cfg(any(test, feature = "test-tools"))]
+pub mod test_tools;
 pub mod widgets;
 mod window;
 

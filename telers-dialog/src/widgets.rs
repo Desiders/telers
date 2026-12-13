@@ -37,6 +37,8 @@ mod text;
 mod widget;
 
 pub(crate) use kbd::callback_intent_id;
+#[cfg(any(test, feature = "test-tools"))]
+pub(crate) use kbd::parse_callback_data;
 pub(super) use kbd::MultiKeyboard;
 pub(crate) use widget::ensure_widgets;
 

@@ -177,6 +177,10 @@ Pass the same isolation instance to `FSMContextMiddleware::new(storage).isolatio
 
 Updates return `DialogError::NoContext` if the dialog has closed, restarted, moved to a different destination or is covered by another dialog. Use `background_for_stack` to start a dialog on a named stack. A reply to the bot’s current dialog message goes to its stack in the same chat, topic and business connection. Dialog inputs ignore replies to older bot messages. Other messages and reply keyboards use the default stack. Inline callbacks target the stack that owns the active intent.
 
+## Testing dialogs
+
+Enable `test-tools` on your `telers-dialog` dev-dependency. [`DialogTestClient`](../examples/dialogs_mega/src/main.rs) runs a private text conversation in memory. Use `message("Alice")` for text input, `click("confirm")` for an inline button or `click_with_payload("fruit_select", "apple")` for a specific choice. Run `cargo test -p dialogs_mega` without a bot token.
+
 ## Examples
 
 [Dialogs mega][examples/dialogs_mega] demonstrates the widgets in a single bot. Send `/start` to open the menu or `/background` to run a progress job alongside it.

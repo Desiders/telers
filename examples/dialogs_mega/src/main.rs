@@ -111,3 +111,47 @@ fn menu_and_background_dialogs_are_registered() {
         .find_by_state(dialogs::background::PROGRESS)
         .is_some());
 }
+
+#[tokio::test]
+async fn complete_input_dialog() -> Result<(), telers_dialog::DialogError> {
+    use telers_dialog::test_tools::DialogTestClient;
+
+    let mut client = DialogTestClient::new(registry());
+    client.start(common::MAIN_MENU_STATE).await?;
+    client.click("m_inputs").await?;
+    assert_eq!(client.state(), Some(dialogs::inputs::STATE));
+
+    client.message("25").await?;
+    client.message("Alice").await?;
+    assert!(client.text().unwrap().contains("Age: 25\nNickname: Alice"));
+    assert!(client.has_button("main_menu"));
+
+    client.click("main_menu").await?;
+    assert_eq!(client.state(), Some(common::MAIN_MENU_STATE));
+    Ok(())
+}
+
+#[tokio::test]
+async fn choose_fruit() -> Result<(), telers_dialog::DialogError> {
+    use telers_dialog::test_tools::DialogTestClient;
+
+    let mut client = DialogTestClient::new(registry());
+    client.start(dialogs::selects::STATE).await?;
+    client.click("s_select").await?;
+    assert!(client.click("s_select").await.is_err());
+    assert!(client.click("fruit_select").await.is_err());
+    assert!(client
+        .click_with_payload("fruit_select", "unknown")
+        .await
+        .is_err());
+
+    client.click_with_payload("fruit_select", "apple").await?;
+    let ctx = client.current_context().unwrap();
+    assert_eq!(ctx.dialog_data["selected_fruit"].as_str(), Some("apple"));
+    assert!(client.text().unwrap().contains("Selected: apple"));
+
+    client.click("main_menu").await?;
+    assert!(!client.has_context());
+    assert!(!client.has_button("main_menu"));
+    Ok(())
+}

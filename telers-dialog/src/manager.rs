@@ -1374,6 +1374,7 @@ mod tests {
             AccessSettings, ChatEvent, Context, DataMap, EventContext, LaunchMode, RenderContext,
             ResultContext, ShowMode, Stack, StartMode, EVENT_CONTEXT_KEY,
         },
+        test_tools::DialogTestClient,
         widgets::{
             fn_text, input, keyboard, text, Button, ButtonAction, InlineKeyboard, MessageInput,
             MessageInputContext, WhenCondition,
@@ -1467,6 +1468,11 @@ mod tests {
         dialog([window(state, [text(label.to_owned())])])
     }
 
+    fn child_dialog(button: Button) -> DialogImpl {
+        let buttons = InlineKeyboard::builder().row([button]).build();
+        dialog([window("child", [text("Child"), keyboard(buttons)])])
+    }
+
     fn counting_window(
         state: &str,
         label: &'static str,
@@ -1540,58 +1546,34 @@ mod tests {
 
     #[tokio::test]
     async fn next_and_back_follow_dialog_transitions() {
-        let bot = test_bot();
-        let registry = registry_with([dialog([
-            window("first", [text("First")]),
-            window("second", [text("Second")]),
-            window("third", [text("Third")]),
-        ])]);
-        let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
-        prime_last_message(&manager, 50).await;
+        let registry = registry_with([dialog(["first", "second", "third"].map(|state| {
+            let navigation = InlineKeyboard::builder()
+                .row([Button::back("back", "Back"), Button::next("next", "Next")])
+                .build();
+            window(state, [text(state), keyboard(navigation)])
+        }))]);
+        let mut client = DialogTestClient::new(registry);
+        client.start("first").await.unwrap();
+        assert_eq!(client.state(), Some("first"));
 
-        let _ = manager
-            .start(&bot, "first", Value::default(), StartMode::Normal)
-            .await
-            .expect("start first");
-        assert_eq!(
-            manager.current_context().await.expect("context").state,
-            "first"
-        );
-
-        manager.next().await.expect("next to second");
-        assert_eq!(
-            manager.current_context().await.expect("context").state,
-            "second"
-        );
-
-        manager.next().await.expect("next to third");
-        assert_eq!(
-            manager.current_context().await.expect("context").state,
-            "third"
-        );
-
-        let err = manager.next().await.expect_err("next past third must fail");
+        for state in ["second", "third"] {
+            client.click("next").await.unwrap();
+            assert_eq!(client.state(), Some(state));
+            assert_eq!(client.text(), Some(state));
+        }
         assert!(matches!(
-            err,
-            DialogError::TransitionNotFound(state) if state == "third"
+            client.click("next").await,
+            Err(DialogError::TransitionNotFound(state)) if state == "third"
         ));
 
-        manager.back().await.expect("back to second");
-        assert_eq!(
-            manager.current_context().await.expect("context").state,
-            "second"
-        );
-
-        manager.back().await.expect("back to first");
-        assert_eq!(
-            manager.current_context().await.expect("context").state,
-            "first"
-        );
-
-        let err = manager.back().await.expect_err("back past first must fail");
+        for state in ["second", "first"] {
+            client.click("back").await.unwrap();
+            assert_eq!(client.state(), Some(state));
+            assert_eq!(client.text(), Some(state));
+        }
         assert!(matches!(
-            err,
-            DialogError::TransitionNotFound(state) if state == "first"
+            client.click("back").await,
+            Err(DialogError::TransitionNotFound(state)) if state == "first"
         ));
     }
 
@@ -1855,8 +1837,6 @@ mod tests {
 
     #[tokio::test]
     async fn handle_message_applies_message_input_actions() {
-        let bot = test_bot();
-        let fsm = test_fsm(bot.id);
         let registry = registry_with([dialog([
             window(
                 "ask_name",
@@ -1868,28 +1848,13 @@ mod tests {
             window("done", [text("Done")]),
         ])]);
 
-        let start_manager =
-            manager_for_event(fsm.clone(), registry.clone(), message_event("/start"));
-        prime_last_message(&start_manager, 75).await;
-        let _ = start_manager
-            .start(&bot, "ask_name", Value::default(), StartMode::Normal)
-            .await
-            .expect("start ask_name");
+        let mut client = DialogTestClient::new(registry);
+        client.start("ask_name").await.unwrap();
+        assert_eq!(client.text(), Some("Send your name"));
 
-        let input_message: Message =
-            MessageText::new(2, 1, ChatPrivate::new(TEST_CHAT_ID), "Alice")
-                .from(test_user())
-                .into();
-        let input_manager =
-            manager_for_event(fsm, registry, ChatEvent::Message(input_message.clone()));
-
-        let handled = input_manager
-            .handle_message(&bot, input_message)
-            .await
-            .expect("handle message");
-
-        assert!(handled);
-        let current = input_manager.current_context().await.expect("context");
+        assert!(client.message("Alice").await.unwrap());
+        assert_eq!(client.text(), Some("Done"));
+        let current = client.current_context().unwrap();
         assert_eq!(current.state, "done");
         assert_eq!(current.dialog_data.get("name"), Some(&json!("Alice")));
         assert_eq!(current.widget_data.get("input.name"), Some(&json!("Alice")));
@@ -2155,26 +2120,17 @@ mod tests {
         ) -> Result<Option<ButtonAction>, DialogError> {
             Ok(Some(ButtonAction::set_dialog_value("initialized", true)))
         }
-        let bot = test_bot();
         let renders = Arc::new(AtomicUsize::new(0));
         let registry =
             registry_with([
                 dialog([counting_window("ready", "Ready", renders.clone())]).on_start(initialize)
             ]);
-        let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
-        manager.set_show_mode(ShowMode::Auto);
-        prime_last_message(&manager, 202).await;
-
-        manager
-            .start(&bot, "ready", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
+        let mut client = DialogTestClient::new(registry);
+        client.start("ready").await.unwrap();
 
         assert_eq!(renders.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            manager.dialog_data().await.unwrap().get("initialized"),
-            Some(&json!(true)),
-        );
+        let ctx = client.current_context().unwrap();
+        assert_eq!(ctx.dialog_data.get("initialized"), Some(&json!(true)));
     }
 
     #[tokio::test]
@@ -2188,25 +2144,17 @@ mod tests {
                 .await?;
             Ok(None)
         }
-        let bot = test_bot();
         let renders = Arc::new(AtomicUsize::new(0));
         let registry =
             registry_with([
                 dialog([counting_window("ready", "Ready", renders.clone())]).on_start(initialize)
             ]);
-        let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
-        manager.set_show_mode(ShowMode::Auto);
-
-        manager
-            .start(&bot, "ready", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
+        let mut client = DialogTestClient::new(registry);
+        client.start("ready").await.unwrap();
 
         assert_eq!(renders.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            manager.dialog_data().await.unwrap().get("initialized"),
-            Some(&json!(true)),
-        );
+        let ctx = client.current_context().unwrap();
+        assert_eq!(ctx.dialog_data.get("initialized"), Some(&json!(true)));
     }
 
     #[tokio::test]
@@ -2218,22 +2166,16 @@ mod tests {
             manager.done(Some(json!("immediate"))).await?;
             Ok(None)
         }
-        let bot = test_bot();
         let renders = Arc::new(AtomicUsize::new(0));
         let registry =
             registry_with([
                 dialog([counting_window("ready", "Ready", renders.clone())]).on_start(finish)
             ]);
-        let mut manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
-        manager.set_show_mode(ShowMode::Auto);
-        prime_last_message(&manager, 203).await;
+        let mut client = DialogTestClient::new(registry);
+        client.start("ready").await.unwrap();
 
-        manager
-            .start(&bot, "ready", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
-
-        assert!(!manager.has_context().await.unwrap());
+        assert!(!client.has_context());
+        assert_eq!(client.text(), None);
         assert_eq!(renders.load(Ordering::SeqCst), 0);
     }
 
@@ -2297,20 +2239,18 @@ mod tests {
         ) -> Result<(), DialogError> {
             Err(DialogError::InvalidState("cannot_close".to_owned()))
         }
-        let bot = test_bot();
-        let registry = registry_with([dialog([window("child", [text("Child")])]).on_close(reject)]);
-        let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
-        prime_last_message(&manager, 205).await;
-        let child = manager
-            .start(&bot, "child", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
+        let registry =
+            registry_with([child_dialog(Button::done("close", "Close")).on_close(reject)]);
+        let mut client = DialogTestClient::new(registry);
+        client.start("child").await.unwrap();
+        let id = client.current_context().unwrap().id.clone();
 
         assert!(matches!(
-            manager.done(&bot, None).await,
+            client.click("close").await,
             Err(DialogError::InvalidState(_)),
         ));
-        assert_eq!(manager.current_context().await.unwrap().id, child.id);
+        assert_eq!(client.current_context().unwrap().id, id);
+        assert!(client.has_button("close"));
     }
 
     #[tokio::test]
@@ -2330,32 +2270,21 @@ mod tests {
             assert_eq!(ctx.dialog_data().get("selection"), Some(&json!("Alice")));
             Some(ButtonAction::set_dialog_value("window_processed", true))
         }
-        let bot = test_bot();
         let registry = registry_with([
             dialog([
                 window("parent", [text("Parent")]),
                 window("accepted", [text("Accepted")]).on_process_result(window_result),
             ])
             .on_process_result_with_manager(result),
-            dialog([window("child", [text("Child")])]),
+            child_dialog(Button::done_with_result("close", "Close", json!("Alice"))),
         ]);
-        let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
-        prime_last_message(&manager, 206).await;
-        manager
-            .start(&bot, "parent", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
-        manager
-            .start(&bot, "child", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
+        let mut client = DialogTestClient::new(registry);
+        client.start("parent").await.unwrap();
+        client.start("child").await.unwrap();
+        client.click("close").await.unwrap();
 
-        manager
-            .done_with_result(&bot, None, json!("Alice"))
-            .await
-            .unwrap();
-
-        let parent = manager.current_context().await.unwrap();
+        assert_eq!(client.text(), Some("Accepted"));
+        let parent = client.current_context().unwrap();
         assert_eq!(parent.state, "accepted");
         assert_eq!(
             parent.dialog_data.get("window_processed"),
@@ -2375,26 +2304,17 @@ mod tests {
         async fn unexpected(_ctx: ResultContext) -> Option<ButtonAction> {
             panic!("closed parent window must not process the child result")
         }
-        let bot = test_bot();
         let registry = registry_with([
             dialog([window("parent", [text("Parent")]).on_process_result(unexpected)])
                 .on_process_result_with_manager(result),
-            dialog([window("child", [text("Child")])]),
+            child_dialog(Button::done("close", "Close")),
         ]);
-        let manager = manager_for_event(test_fsm(bot.id), registry, message_event("/start"));
-        prime_last_message(&manager, 207).await;
-        manager
-            .start(&bot, "parent", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
-        manager
-            .start(&bot, "child", Value::default(), StartMode::Normal)
-            .await
-            .unwrap();
+        let mut client = DialogTestClient::new(registry);
+        client.start("parent").await.unwrap();
+        client.start("child").await.unwrap();
+        client.click("close").await.unwrap();
 
-        manager.done(&bot, None).await.unwrap();
-
-        assert!(!manager.has_context().await.unwrap());
+        assert!(!client.has_context());
     }
 
     #[tokio::test]
