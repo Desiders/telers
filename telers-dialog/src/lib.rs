@@ -93,7 +93,7 @@ pub use entities::{
     StackAccessValidator, StartMode, DEFAULT_STACK_ID,
 };
 pub use errors::DialogError;
-pub use manager::{BackgroundManager, DialogControl, DialogManager};
+pub use manager::{BackgroundManager, BackgroundManagerFactory, DialogControl, DialogManager};
 pub use message_manager::MessageManager;
 pub use registry::DialogRegistry;
 pub use setup::{DialogContextMiddleware, DialogManagerMiddleware, DialogObserverExt};

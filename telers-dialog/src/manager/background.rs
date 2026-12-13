@@ -8,10 +8,15 @@ use telers::{
 use super::{DialogManager, DialogStorage};
 use crate::{
     entities::{
-        ChatEvent, Context, Data, DataMap, DialogAction, DialogUpdateEvent, ShowMode, StartMode,
+        ChatEvent, Context, Data, DataMap, DialogAction, DialogUpdateEvent, EventContext, ShowMode,
+        StartMode, CHAT_EVENT_KEY,
     },
     DialogError,
 };
+
+mod factory;
+
+pub use factory::BackgroundManagerFactory;
 
 /// A background controller bound to an explicit stack and, optionally, an intent.
 ///
@@ -84,6 +89,9 @@ where
             event.action = action;
             event.data = data;
             event.show_mode = show_mode;
+            manager
+                .context
+                .insert(CHAT_EVENT_KEY, manager.event.clone());
         }
         manager
     }
@@ -101,25 +109,17 @@ where
         {
             return Err(DialogError::NoContext);
         }
-        if self.intent_id.is_some()
-            && stack.is_some_and(|stack| {
-                stack.last_message_chat.as_ref().is_some_and(|chat| {
-                    chat.id() != self.manager.event_context().chat.id()
-                        || stack.last_message_thread_id != self.manager.event_context().thread_id
-                        || stack.last_business_connection_id.as_deref()
-                            != self
-                                .manager
-                                .event_context()
-                                .business_connection_id
-                                .as_deref()
-                })
-            })
-        {
-            return Err(DialogError::NoContext);
-        }
         if let Some(stack) = stack {
-            self.manager
-                .check_access(stack, context, self.manager.event_context())?;
+            let target = self.manager.event_context();
+            if stack.last_message_chat.as_ref().is_some_and(|chat| {
+                chat.id() != target.chat.id()
+                    || stack.last_message_thread_id != target.thread_id
+                    || stack.last_business_connection_id.as_deref()
+                        != target.business_connection_id.as_deref()
+            }) {
+                return Err(DialogError::NoContext);
+            }
+            self.manager.check_access(stack, context, target)?;
         }
         Ok(storage)
     }
@@ -208,24 +208,29 @@ where
     }
 }
 
+impl EventContext {
+    fn background_event(&self, stack_id: String, intent_id: Option<String>) -> ChatEvent {
+        ChatEvent::DialogUpdateEvent(DialogUpdateEvent {
+            user: self.user.clone(),
+            chat: self.chat.clone(),
+            action: DialogAction::Update,
+            data: Data::default(),
+            intent_id,
+            stack_id: Some(stack_id),
+            thread_id: self.thread_id,
+            business_connection_id: self.business_connection_id.clone(),
+            show_mode: None,
+        })
+    }
+}
+
 impl<S> DialogManager<S>
 where
     S: Storage + Send + Sync,
 {
     fn background_event(&self, stack_id: String, intent_id: Option<String>) -> DialogManager<S> {
-        let event_context = self.event_context();
         let mut manager = self.clone().for_stack(stack_id.clone());
-        manager.event = ChatEvent::DialogUpdateEvent(DialogUpdateEvent {
-            user: event_context.user.clone(),
-            chat: event_context.chat.clone(),
-            action: DialogAction::Update,
-            data: Data::default(),
-            intent_id,
-            stack_id: Some(stack_id),
-            thread_id: event_context.thread_id,
-            business_connection_id: event_context.business_connection_id.clone(),
-            show_mode: None,
-        });
+        manager.event = self.event_context().background_event(stack_id, intent_id);
         manager
     }
 

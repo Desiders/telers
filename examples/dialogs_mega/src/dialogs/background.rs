@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use telers::{
+    client::Reqwest,
     errors::HandlerError,
     event::telegram::HandlerResult,
     fsm::{MemoryEventIsolation, MemoryStorage},
@@ -16,8 +17,8 @@ use telers_dialog::{
         format_text, input, keyboard, text, Button, ButtonAction, InlineKeyboard, MessageInput,
         MessageInputContext,
     },
-    window, AccessSettings, Dialog, DialogControl, DialogError, DialogManager, LaunchMode,
-    StartMode,
+    window, AccessSettings, BackgroundManagerFactory, Dialog, DialogControl, DialogError,
+    DialogManager, LaunchMode, StartMode,
 };
 
 use crate::common::main_menu_button;
@@ -73,30 +74,38 @@ pub fn dialog() -> impl Dialog {
     .on_start(initialize)
 }
 
+type Factory = BackgroundManagerFactory<MemoryStorage, Reqwest, MemoryEventIsolation>;
+
 pub async fn run(
     bot: Bot,
     manager: DialogManager<MemoryStorage>,
     message: Message,
-    Extension(isolation): Extension<MemoryEventIsolation>,
+    Extension(factory): Extension<Factory>,
 ) -> HandlerResult<()> {
-    let manager = manager.for_stack("jobs");
-    manager
+    let Some(user) = message.from() else {
+        return Ok(());
+    };
+    let context = manager
+        .for_stack("jobs")
         .start_with_access_settings(
             &bot,
             PROGRESS,
             Value::default(),
             StartMode::Normal,
             Some(AccessSettings {
-                user_ids: message.from().map(|user| user.id).into_iter().collect(),
+                user_ids: [user.id].into_iter().collect(),
                 custom: None,
             }),
         )
         .await
         .map_err(HandlerError::new)?;
-    let background = manager
-        .background(&bot, isolation)
-        .await
-        .map_err(HandlerError::new)?;
+    let background = factory
+        .background(user.clone(), message.chat().clone())
+        .maybe_thread_id(message.message_thread_id())
+        .maybe_business_connection_id(message.business_connection_id())
+        .stack_id(context.stack_id)
+        .intent_id(context.id)
+        .build();
     tokio::spawn(async move {
         for progress in [25, 50, 75, 100] {
             tokio::time::sleep(Duration::from_secs(1)).await;

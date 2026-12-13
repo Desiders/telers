@@ -173,9 +173,19 @@ Dialog getters run before window getters. Pass an async function to [`.getter(..
 
 ## Background updates
 
-Pass the same isolation instance to `FSMContextMiddleware::new(storage).isolation(isolation.clone())` and `manager.background(&bot, isolation).await?`. Create the controller in the handler, then run its operations in a separate task. Awaiting the job inside the handler would keep the FSM lock it needs. See the [`/background` example](../examples/dialogs_mega/src/dialogs/background.rs).
+In a handler, `manager.background(&bot, isolation).await?` pins a job to the current dialog. Pass a clone of the isolation used by FSM middleware. Run the job in a separate task so the handler can release the lock.
 
-Updates return `DialogError::NoContext` if the dialog has closed, restarted, moved to a different destination or is covered by another dialog. Use `background_for_stack` to start a dialog on a named stack. A reply to the bot’s current dialog message goes to its stack in the same chat, topic and business connection. Dialog inputs ignore replies to older bot messages. Other messages and reply keyboards use the default stack. Inline callbacks target the stack that owns the active intent.
+For webhooks and scheduled jobs, create a [`BackgroundManagerFactory`](../examples/dialogs_mega/src/main.rs) with the bot, registry and a clone of the configured FSM middleware. Enable isolation on that middleware. Use trusted user and chat data for the target.
+
+```rust
+let factory = BackgroundManagerFactory::new(bot.clone(), registry.clone(), fsm.clone());
+let job = factory.background(user, chat).stack_id("orders").intent_id(order.intent_id).build();
+job.switch_to("paid", None).await?;
+```
+
+Omit `stack_id` for the default stack. Omit `intent_id` to target the current top dialog or start a new one. [Pinned jobs](../examples/dialogs_mega/src/dialogs/background.rs) return `DialogError::NoContext` if their dialog closes, restarts or is covered. Jobs also reject a mismatched chat, topic or business connection.
+
+A reply to the bot’s current dialog message goes to its stack in the same chat, topic and business connection. Dialog inputs ignore replies to older bot messages. Other messages and reply keyboards use the default stack. Inline callbacks target the stack that owns the active intent.
 
 ## Testing dialogs
 
