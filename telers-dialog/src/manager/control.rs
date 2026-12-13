@@ -197,7 +197,11 @@ impl<S: Storage + Send + Sync, Client: Session> DialogControl for DialogRuntime<
         data: DataMap,
         show_mode: Option<ShowMode>,
     ) -> Result<Option<i64>, DialogError> {
-        let message_id = self.manager.update(self.bot, data, show_mode).await?;
+        let storage = self.manager.load_storage().await?;
+        let message_id = self
+            .manager
+            .refresh(self.bot, storage, data, show_mode)
+            .await?;
         self.shown.store(true, Ordering::Relaxed);
         Ok(message_id)
     }
