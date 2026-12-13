@@ -1,13 +1,14 @@
 # telers-dialog progress
 
-Updated 2026-12-12
+Updated 2026-12-13
 
 ## Runtime
 
 - Register dialogs by state in a shared `DialogRegistry` dispatcher extension. Register commands before `setup_dialogs::<S>()`. It runs the context middleware before the manager middleware.
 - The FSM holds the stacks, contexts, access rules and message snapshots. Serde is the default. Enable `deser` for native Deser and keep the backend in sync with `telers`. Older stacks without a stored destination or render options still load.
 - Use `start`, `switch_to`, `next`, `back`, `done` and `done_with_result` for navigation. `Root` and `Exclusive` reset the target stack. `SingleTop` replaces a repeated dialog with a fresh intent, invalidating stale buttons and jobs.
-- Messages use the default stack. Inline callbacks use `td:{intent_id}:{widget_id}[:payload]` and target the stack where that intent is on top. Reply keyboards apply to the entire chat and are limited to the default stack.
+- The manager limits each stack to 100 dialogs. `reset_stack` discards its contexts and cleans up the last message without running lifecycle hooks.
+- Replies to the latest bot message select its stack by chat, message, thread and business connection within the current FSM key. Inputs ignore unmatched replies to this bot. Other messages use the default stack. Inline callbacks use `td:{intent_id}:{widget_id}[:payload]` and target the stack where that intent is on top. Reply keyboards apply to the entire chat and are limited to the default stack.
 - `EventContext` now carries `bot_id` independently of the session type. Widgets can retrieve the typed bot with `runtime_data::<Bot<Client>>(EVENT_BOT_KEY)`.
 
 ## Comparison with aiogram-dialog
@@ -28,7 +29,7 @@ The reference is [aiogram-dialog at 0831da4](https://github.com/Tishka17/aiogram
 
 - Share the FSM middleware's isolation instance with background jobs. All stacks for a storage key share one FSM value, so a lock per stack could lose concurrent writes. A bot-wide lock would also block unrelated conversations. Start the job in a separate task and return from the handler before awaiting updates.
 - Background operations target the current FSM scope. There is no implicit user or chat switching. Use distributed isolation when multiple workers share the same storage.
-- Typed context access and actions cover common uses of Python's managed wrappers. Raw data writes do not fire widget hooks. Window result handlers return actions. Manager-aware result handlers belong to the dialog.
+- Shared keyboards expose typed actions for checkbox, radio, toggle, multiselect, counter, time, calendar, pagination and list items. Setters use the current click context and return actions for the handler to apply. Raw data writes do not fire widget hooks. Window result handlers return actions. Manager-aware result handlers belong to the dialog.
 - The Python HTML preview and diagram tools are outside the runtime.
 
 ## Examples
@@ -37,11 +38,11 @@ The reference is [aiogram-dialog at 0831da4](https://github.com/Tishka17/aiogram
 
 ## Missing Examples
 
-All feature groups above have a runnable example. The progress job uses a named stack so the menu remains available.
+All feature groups above have a runnable example. Reply to the progress message to rename the job or stop it to reset the named stack. The counter and repeated keyboard demos show programmatic changes.
 
 ## Validation
 
-- Both `cargo test -p telers-dialog --all-features` and `cargo test -p telers-dialog --features template` pass 453 unit tests and 18 rustdoc examples each.
+- Both `cargo test -p telers-dialog --all-features` and `cargo test -p telers-dialog --features template` pass 460 unit tests and 18 rustdoc examples each.
 - The `dialogs_mega` registry test passes with default Serde and with `--no-default-features --features deser`.
 - `cargo check -p telers-dialog --all-features` and the all-features rustdoc build pass. Clippy passes with warnings denied for both packages and all targets using `--no-deps`. The core `telers` crate emits an existing unreachable-call warning in `command.rs`.
 - Telegram requests are checked with a mock session. Live bot polling was not exercised.

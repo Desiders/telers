@@ -143,6 +143,8 @@ pub fn dialog() -> impl Dialog {
 
 `LaunchMode::Standard` allows dialogs to stack. `Root` resets the target stack. `Exclusive` also prevents opening another dialog on top. `SingleTop` replaces a repeated dialog with a fresh intent, so old callbacks and jobs expire. `StartMode::NewStack` opens a separate stack even for `Root` and `Exclusive` dialogs.
 
+Each stack holds up to 100 dialogs. `manager.reset_stack(&bot).await?` or `ButtonAction::reset_stack()` clears the selected stack without calling close or result handlers. Use `done` to return a result to the parent.
+
 ## Widgets
 
 | Task | Widgets |
@@ -157,6 +159,8 @@ pub fn dialog() -> impl Dialog {
 | Request a reply | `ReplyKeyboard`, `ReplyButton`, `ReplyKeyboardRemove`, `RequestContact`, `RequestLocation`, `RequestPoll` |
 | Send media and previews | `StaticMedia`, `DynamicMedia`, `MediaScroll`, `LinkPreview` |
 
+Use `.shared()` to keep a configured keyboard in a button handler. Return the action from `counter.set_value(&click, 0.0).await` to apply its bounds and change hook. See [counter reset](../examples/dialogs_mega/src/dialogs/counter.rs) and [updating an item on another page](../examples/dialogs_mega/src/dialogs/list_groups.rs).
+
 ## Runtime hooks and data
 
 Dialog `.on_start`, `.on_close`, and `.on_process_result_with_manager` handlers receive a borrowed `DialogControl`, so hooks can read or update the active context without depending on a storage or client type. Action-returning result hooks support declarative transitions.
@@ -169,7 +173,7 @@ Dialog getters run before window getters. Pass an async function to [`.getter(..
 
 Pass the same isolation instance to `FSMContextMiddleware::new(storage).isolation(isolation.clone())` and `manager.background(&bot, isolation).await?`. Create the controller in the handler, then run its operations in a separate task. Awaiting the job inside the handler would keep the FSM lock it needs. See the [`/background` example](../examples/dialogs_mega/src/dialogs/background.rs).
 
-Updates return `DialogError::NoContext` if the dialog has closed, restarted, moved to a different destination or is covered by another dialog. Use `background_for_stack` to start a dialog on a named stack. Incoming messages and reply keyboards use the default stack. Inline callbacks target the stack that owns the active intent.
+Updates return `DialogError::NoContext` if the dialog has closed, restarted, moved to a different destination or is covered by another dialog. Use `background_for_stack` to start a dialog on a named stack. A reply to the bot’s current dialog message goes to its stack in the same chat, topic and business connection. Dialog inputs ignore replies to older bot messages. Other messages and reply keyboards use the default stack. Inline callbacks target the stack that owns the active intent.
 
 ## Examples
 
