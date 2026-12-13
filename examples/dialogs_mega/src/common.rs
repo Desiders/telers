@@ -1,6 +1,6 @@
 //! Shared constants and helpers used across the mega bot's feature dialogs.
 
-use telers_dialog::widgets::Button;
+use telers_dialog::widgets::{text, Button, FormatText, Text, WhenCondition, WidgetKind};
 
 /// State id of the root menu window.
 ///
@@ -16,6 +16,10 @@ pub const MAIN_MENU_STATE: &str = "mega_main_menu";
 #[must_use]
 pub fn main_menu_button() -> Button {
     Button::done("main_menu", "☰ Main menu").primary()
+}
+
+pub fn optional_line(field: &'static str, template: &'static str) -> WidgetKind {
+    text(FormatText::new(template).when(WhenCondition::data_field(field)))
 }
 
 /// A fruit item used by the selection and combined-widget dialogs.

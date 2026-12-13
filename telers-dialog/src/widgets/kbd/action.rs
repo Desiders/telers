@@ -24,6 +24,8 @@ pub enum ButtonAction {
     },
     /// Close the current dialog context.
     Done,
+    /// Discard every dialog on the selected stack.
+    ResetStack,
     /// Close the current dialog context and pass a result to the parent dialog.
     DoneWithResult(Data),
     /// Replace the whole `dialog_data` map for the current context.
@@ -88,6 +90,11 @@ impl ButtonAction {
     #[must_use]
     pub const fn done() -> Self {
         Self::Done
+    }
+
+    #[must_use]
+    pub const fn reset_stack() -> Self {
+        Self::ResetStack
     }
 
     /// Create a [`ButtonAction::DoneWithResult`] action.

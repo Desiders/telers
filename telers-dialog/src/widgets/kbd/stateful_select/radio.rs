@@ -4,11 +4,18 @@ use std::{fmt::Display, marker::PhantomData};
 use telers::types::{InlineKeyboardButton, InlineKeyboardMarkup, ReplyMarkup};
 use tracing::debug;
 
-use super::super::{
-    format_callback_data, macros::impl_button_row_helpers, parse_callback_data, render_button_row,
-    when::is_allowed, Button, ButtonAction, ClickContext, Keyboard, WhenCondition,
+use super::{
+    super::{
+        format_callback_data, macros::impl_button_row_helpers, parse_callback_data,
+        render_button_row, when::is_allowed, Button, ButtonAction, ClickContext, Keyboard,
+        WhenCondition,
+    },
+    change::{state_changed_action, OnStateChanged},
 };
-use crate::entities::{Context, DataMap, RenderContext};
+use crate::{
+    entities::{Context, DataMap, RenderContext},
+    widgets::ButtonAppearance,
+};
 
 /// Inline-keyboard radio group that stores one selected item id in `widget_data`.
 ///
@@ -37,6 +44,10 @@ pub struct Radio<
     header_rows: Vec<Vec<Button>>,
     footer_rows: Vec<Vec<Button>>,
     when: Option<WhenCondition>,
+    on_state_changed: Option<OnStateChanged>,
+    checked_appearance: Option<ButtonAppearance>,
+    unchecked_appearance: Option<ButtonAppearance>,
+
     #[allow(clippy::type_complexity)]
     marker: PhantomData<fn() -> (ItemsIter, Item, ItemStr, Id)>,
 }
@@ -64,6 +75,15 @@ impl<
         IdGetter,
         Id,
     >
+where
+    WidgetId: Display,
+    ItemsGetter: Fn(&DataMap) -> ItemsIter,
+    ItemsIter: IntoIterator<Item = Item>,
+    CheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
+    UncheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
+    ItemStr: Into<Box<str>>,
+    IdGetter: Fn(&Item) -> Id,
+    Id: Display,
 {
     /// Build a [`Radio`] widget.
     #[builder]
@@ -77,17 +97,10 @@ impl<
         unchecked_renderer: UncheckedRenderer,
         id_getter: IdGetter,
         when: Option<WhenCondition>,
-    ) -> Self
-    where
-        WidgetId: Display,
-        ItemsGetter: Fn(&DataMap) -> ItemsIter,
-        ItemsIter: IntoIterator<Item = Item>,
-        CheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
-        UncheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
-        ItemStr: Into<Box<str>>,
-        IdGetter: Fn(&Item) -> Id,
-        Id: Display,
-    {
+        on_state_changed: Option<OnStateChanged>,
+        checked_appearance: Option<ButtonAppearance>,
+        unchecked_appearance: Option<ButtonAppearance>,
+    ) -> Self {
         Self {
             id,
             items_getter,
@@ -97,8 +110,46 @@ impl<
             header_rows,
             footer_rows,
             when,
+            on_state_changed,
+            checked_appearance,
+            unchecked_appearance,
+
             marker: PhantomData,
         }
+    }
+
+    #[must_use]
+    pub fn get_checked(&self, ctx: &Context) -> Option<String> {
+        ctx.widget_value_as(&self.id.to_string())
+    }
+
+    /// Select an item present in the current data.
+    pub async fn set_checked(&self, click: &ClickContext, payload: &str) -> Option<ButtonAction> {
+        let ctx = click.context.as_ref();
+        let data = click.data.as_ref();
+        if !(self.items_getter)(data)
+            .into_iter()
+            .any(|item| (self.id_getter)(&item).to_string() == payload)
+        {
+            return None;
+        }
+        debug!(
+            context_id = %ctx.id,
+            widget_id = %self.id,
+            item_id = payload,
+            "Resolved radio selection callback"
+        );
+        let previous = self.get_checked(ctx).map(Into::into);
+        Some(
+            state_changed_action(
+                click,
+                self.id.to_string(),
+                previous,
+                payload.into(),
+                self.on_state_changed.as_ref(),
+            )
+            .await,
+        )
     }
 }
 
@@ -184,14 +235,14 @@ where
         if !self.is_visible(ctx, data).await {
             return None;
         }
-        let widget_id = self.id.to_string();
-        let checked: Option<String> = ctx.widget_value_as(&widget_id);
+        let checked = self.get_checked(ctx);
 
         let mut rows = Vec::new();
         for row in &self.header_rows {
             rows.push(render_button_row(row, render_ctx).await);
         }
 
+        let mut buttons = Vec::new();
         for item in (self.items_getter)(data) {
             let item_id = (self.id_getter)(&item).to_string();
             let is_checked = checked.as_deref() == Some(item_id.as_str());
@@ -200,22 +251,31 @@ where
             } else {
                 (self.unchecked_renderer)(&item, data)
             };
-            rows.push(
-                [
-                    InlineKeyboardButton::new(text).callback_data(format_callback_data(
-                        ctx,
-                        &self.id,
-                        Some(&item_id),
-                    )),
-                ]
-                .into(),
-            );
+            let button = InlineKeyboardButton::new(text).callback_data(format_callback_data(
+                ctx,
+                &self.id,
+                Some(&item_id),
+            ));
+            buttons.push((button, is_checked));
+        }
+        for (button, is_checked) in buttons {
+            let appearance = if is_checked {
+                self.checked_appearance.as_ref()
+            } else {
+                self.unchecked_appearance.as_ref()
+            };
+            let button = match appearance {
+                Some(appearance) => appearance.apply(button, render_ctx).await,
+                None => button,
+            };
+            rows.push([button].into());
         }
 
         for row in &self.footer_rows {
             rows.push(render_button_row(row, render_ctx).await);
         }
 
+        rows.retain(|row| !row.is_empty());
         if rows.is_empty() {
             None
         } else {
@@ -226,7 +286,7 @@ where
     async fn handle_callback(&self, click: &ClickContext) -> Option<ButtonAction> {
         let ctx = click.context.as_ref();
         let callback_data = click.callback_data.as_str();
-        let data = &ctx.dialog_data;
+        let data = click.data.as_ref();
         if !self.is_visible(ctx, data).await {
             return None;
         }
@@ -245,13 +305,6 @@ where
         if parsed.target_id != self.id.to_string() {
             return None;
         }
-        let payload = parsed.payload?;
-        debug!(
-            context_id = %ctx.id,
-            widget_id = %self.id,
-            item_id = payload,
-            "Resolved radio selection callback"
-        );
-        Some(ButtonAction::set_widget_value(self.id.to_string(), payload))
+        self.set_checked(click, parsed.payload?).await
     }
 }

@@ -8,6 +8,7 @@
 //! - [`Toggle`] stores one selected id and cycles through items
 //! - [`Multiselect`] stores several selected ids
 
+mod change;
 mod checkbox;
 mod counter;
 mod multiselect;
@@ -15,6 +16,7 @@ mod radio;
 mod time_select;
 mod toggle;
 
+pub use change::{OnStateChanged, StateChange};
 pub use checkbox::Checkbox;
 pub use counter::Counter;
 pub use multiselect::Multiselect;

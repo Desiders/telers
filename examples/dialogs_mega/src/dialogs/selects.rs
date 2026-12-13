@@ -1,16 +1,25 @@
 //! Selection widgets: `Select`, `Radio`, `Multiselect`, and `Toggle`.
 
+use telers::serialization::as_array;
 use telers_dialog::{
     widgets::{
-        format_text, keyboard, text, Button, ButtonAction, Group, InlineKeyboard, Multiselect,
-        Radio, Select, Toggle,
+        keyboard, text, Button, ButtonAction, ButtonAppearance, ButtonStyle, Group, InlineKeyboard,
+        Multiselect, OnStateChanged, Radio, Select, StateChange, Toggle,
     },
     window, Dialog,
 };
 
-use crate::common::{main_menu_button, FRUITS};
+use crate::common::{main_menu_button, optional_line, FRUITS};
 
 pub const STATE: &str = "selects_menu";
+
+async fn selection_changed(change: StateChange) -> ButtonAction {
+    let selected = match as_array(&change.new_value) {
+        Some(items) => format!("{} items", items.len()).into(),
+        None => change.new_value,
+    };
+    ButtonAction::set_dialog_value("selection_change", selected)
+}
 
 fn back_nav() -> InlineKeyboard {
     InlineKeyboard::builder()
@@ -40,10 +49,8 @@ pub fn dialog() -> impl Dialog {
         window(
             "selects_select",
             [
-                format_text(
-                    "Select\n\nTap an item to store it in dialog data; the line below \
-                     updates.\nSelected: {selected_fruit}",
-                ),
+                text("Select\n\nTap an item to store it in dialog data."),
+                optional_line("selected_fruit", "Selected: {selected_fruit}"),
                 keyboard(
                     Group::builder(
                         Select::builder("fruit_select")
@@ -65,6 +72,7 @@ pub fn dialog() -> impl Dialog {
             "selects_radio",
             [
                 text("Radio\n\nExactly one item stays selected."),
+                optional_line("selection_change", "Last change: {selection_change}"),
                 keyboard(
                     Group::builder(
                         Radio::builder("fruit_radio")
@@ -76,6 +84,17 @@ pub fn dialog() -> impl Dialog {
                                 format!("⚪️ {} {}", item.emoji, item.name)
                             })
                             .id_getter(|item| item.id)
+                            .checked_appearance(
+                                ButtonAppearance::builder()
+                                    .style(ButtonStyle::Success)
+                                    .build(),
+                            )
+                            .unchecked_appearance(
+                                ButtonAppearance::builder()
+                                    .style(ButtonStyle::Primary)
+                                    .build(),
+                            )
+                            .on_state_changed(OnStateChanged::new(selection_changed))
                             .build(),
                     )
                     .items_per_row(1)
@@ -88,6 +107,7 @@ pub fn dialog() -> impl Dialog {
             "selects_multi",
             [
                 text("Multiselect\n\nToggle between one and three items."),
+                optional_line("selection_change", "Last change: {selection_change}"),
                 keyboard(
                     Group::builder(
                         Multiselect::builder("fruit_multi")
@@ -101,6 +121,17 @@ pub fn dialog() -> impl Dialog {
                             .id_getter(|item| item.id)
                             .min_selected(1)
                             .max_selected(3)
+                            .checked_appearance(
+                                ButtonAppearance::builder()
+                                    .style(ButtonStyle::Success)
+                                    .build(),
+                            )
+                            .unchecked_appearance(
+                                ButtonAppearance::builder()
+                                    .style(ButtonStyle::Primary)
+                                    .build(),
+                            )
+                            .on_state_changed(OnStateChanged::new(selection_changed))
                             .build(),
                     )
                     .items_per_row(1)
@@ -113,11 +144,18 @@ pub fn dialog() -> impl Dialog {
             "selects_toggle",
             [
                 text("Toggle\n\nOne button cycles through the items."),
+                optional_line("selection_change", "Last change: {selection_change}"),
                 keyboard(
                     Toggle::builder("fruit_toggle")
                         .items_getter(|_data| FRUITS)
                         .item_renderer(|item, _data| format!("{} {}", item.emoji, item.name))
                         .id_getter(|item| item.id)
+                        .appearance(
+                            ButtonAppearance::builder()
+                                .style(ButtonStyle::Primary)
+                                .build(),
+                        )
+                        .on_state_changed(OnStateChanged::new(selection_changed))
                         .build(),
                 ),
                 keyboard(back_nav()),

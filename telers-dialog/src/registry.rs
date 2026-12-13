@@ -165,10 +165,7 @@ mod tests {
         assert!(registry.find_by_state("c").is_none());
     }
 
-    fn group_event() -> (
-        crate::entities::ChatEvent,
-        crate::entities::EventContext<telers::client::Reqwest>,
-    ) {
+    fn group_event() -> (crate::entities::ChatEvent, crate::entities::EventContext) {
         use telers::{
             client::Reqwest,
             types::{ChatGroup, MessageText, User},
@@ -181,7 +178,7 @@ mod tests {
                 .into(),
         );
         let event_ctx =
-            crate::entities::EventContext::<Reqwest>::new(Bot::<Reqwest>::default(), event.clone());
+            crate::entities::EventContext::new(Bot::<Reqwest>::default(), event.clone());
         (event, event_ctx)
     }
 

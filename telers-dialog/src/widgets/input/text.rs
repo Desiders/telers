@@ -1,13 +1,14 @@
-use bon::bon;
-use std::{fmt::Display, marker::PhantomData, str::FromStr, sync::Arc};
+use std::{fmt::Display, str::FromStr, sync::Arc};
 
 use async_fn_traits::AsyncFn2;
 use async_trait::async_trait;
+use bon::bon;
 use telers::types::Message;
 
 use super::Input;
 use crate::{entities::Context, future::BoxFuture, widgets::ButtonAction};
 
+type TextParser<T, E> = dyn Fn(&str) -> Result<T, E> + Send + Sync;
 type TextInputErrorHandler<ParserErr> =
     dyn Fn(TextInputContext, ParserErr) -> BoxFuture<'static, ButtonAction> + Send + Sync;
 
@@ -16,6 +17,8 @@ type TextInputErrorHandler<ParserErr> =
 pub struct TextInputContext {
     /// Stored dialog context for the active intent.
     pub context: Arc<Context>,
+    /// Original message before parsing.
+    pub message: Arc<Message>,
 }
 
 /// Input widget that parses message text into a typed value via [`FromStr`] or
@@ -29,53 +32,62 @@ pub struct TextInputContext {
 /// [`FromStr`]: std::str::FromStr
 pub struct TextInput<WidgetId, ParserOk, ParserErr, OnSuccess> {
     id: WidgetId,
-    #[allow(clippy::type_complexity)]
-    parser: Box<dyn Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync>,
+    parser: Box<TextParser<ParserOk, ParserErr>>,
     on_success: OnSuccess,
-    #[allow(clippy::type_complexity)]
     on_error: Option<Arc<TextInputErrorHandler<ParserErr>>>,
-    marker: PhantomData<fn() -> (ParserOk, ParserErr)>,
 }
 
 #[bon]
 impl<WidgetId, ParserOk, ParserErr, OnSuccess> TextInput<WidgetId, ParserOk, ParserErr, OnSuccess>
 where
     WidgetId: Display,
+    ParserOk: Send + 'static,
+    ParserErr: Send + 'static,
+    OnSuccess: AsyncFn(TextInputContext, ParserOk) -> ButtonAction
+        + AsyncFn2<TextInputContext, ParserOk, Output = ButtonAction>,
+    <OnSuccess as AsyncFn2<TextInputContext, ParserOk>>::OutputFuture: Send + 'static,
 {
-    /// Build a text-input widget bound to a widget id.
-    #[allow(clippy::type_complexity)]
-    #[builder]
-    #[must_use]
-    pub fn new(
-        #[builder(start_fn)] id: WidgetId,
-        #[builder(field)] on_error: Option<Arc<TextInputErrorHandler<ParserErr>>>,
-        #[builder(
-            default = Box::new(str::parse),
-            with = |parser: impl Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync + 'static| Box::new(parser)
-        )]
-        parser: Box<dyn Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync>,
-        on_success: OnSuccess,
-    ) -> Self
+    /// Parse input with the target type's [`FromStr`] implementation.
+    pub fn builder(id: WidgetId) -> TextInputBuilder<WidgetId, ParserOk, ParserErr, OnSuccess>
     where
-        ParserOk: FromStr<Err = ParserErr> + Send + Sync + 'static,
-        ParserErr: Send + 'static,
-        OnSuccess: AsyncFn(TextInputContext, ParserOk) -> ButtonAction
-            + AsyncFn2<TextInputContext, ParserOk, Output = ButtonAction>,
-        <OnSuccess as AsyncFn2<TextInputContext, ParserOk>>::OutputFuture: Send + 'static,
+        ParserOk: FromStr<Err = ParserErr>,
     {
+        Self::builder_with_parser(id, str::parse)
+    }
+
+    /// Build with a custom parser for values which need not implement [`FromStr`].
+    pub fn builder_with_parser(
+        id: WidgetId,
+        parser: impl Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync + 'static,
+    ) -> TextInputBuilder<WidgetId, ParserOk, ParserErr, OnSuccess> {
+        Self::builder_from_boxed(id, Box::new(parser))
+    }
+
+    #[builder(
+        start_fn(name = builder_from_boxed, vis = ""),
+        builder_type(vis = "pub"),
+        state_mod(vis = "pub"),
+        finish_fn(vis = "pub")
+    )]
+    fn new(
+        #[builder(start_fn)] id: WidgetId,
+        #[builder(start_fn)] parser: Box<TextParser<ParserOk, ParserErr>>,
+        #[builder(field)] on_error: Option<Arc<TextInputErrorHandler<ParserErr>>>,
+        on_success: OnSuccess,
+    ) -> Self {
         Self {
             id,
             parser,
             on_success,
             on_error,
-            marker: PhantomData,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn value(&self, ctx: &Context) -> Option<ParserOk> {
-        let unparsed_value = ctx.widget_value_as::<String>(&self.id.to_string())?;
-        (self.parser)(&unparsed_value).ok()
+    /// Parse the last accepted text stored for this widget.
+    #[must_use]
+    pub fn value(&self, ctx: &Context) -> Option<ParserOk> {
+        let unparsed_value = ctx.widget_value(&self.id.to_string())?.as_str()?;
+        (self.parser)(unparsed_value).ok()
     }
 }
 
@@ -84,16 +96,24 @@ impl<WidgetId, ParserOk, ParserErr, OnSuccess, S>
 where
     S: text_input_builder::State,
     WidgetId: Display,
-    ParserOk: FromStr<Err = ParserErr> + Send + Sync + 'static,
+    ParserOk: Send + 'static,
     ParserErr: Send + 'static,
     OnSuccess: AsyncFn(TextInputContext, ParserOk) -> ButtonAction
         + AsyncFn2<TextInputContext, ParserOk, Output = ButtonAction>,
     <OnSuccess as AsyncFn2<TextInputContext, ParserOk>>::OutputFuture: Send + 'static,
 {
+    /// Override the default parser.
+    pub fn parser(
+        mut self,
+        parser: impl Fn(&str) -> Result<ParserOk, ParserErr> + Send + Sync + 'static,
+    ) -> Self {
+        self.parser = Box::new(parser);
+        self
+    }
+
     /// Register an async handler invoked when the parser returns `Err`.
     pub fn on_error<F>(mut self, on_error: F) -> Self
     where
-        ParserErr: Send + 'static,
         F: AsyncFn(TextInputContext, ParserErr) -> ButtonAction
             + AsyncFn2<TextInputContext, ParserErr, Output = ButtonAction>
             + Send
@@ -125,23 +145,31 @@ where
     <OnSuccess as AsyncFn2<TextInputContext, ParserOk>>::OutputFuture: Send + 'static,
 {
     async fn handle_message(&self, ctx: &Context, message: Message) -> Option<ButtonAction> {
-        let text = message.text()?.to_owned();
-        match (self.parser)(&text) {
-            Ok(value) => Some(ButtonAction::chain([
-                ButtonAction::set_widget_value(self.id.to_string(), text),
-                (self.on_success)(
-                    TextInputContext {
-                        context: Arc::new(ctx.clone()),
-                    },
-                    value,
-                )
-                .await,
-            ])),
+        let text = message.text()?;
+        match (self.parser)(text) {
+            Ok(value) => {
+                let mut input_context = ctx.clone();
+                input_context
+                    .widget_data
+                    .insert(self.id.to_string(), text.into());
+                Some(ButtonAction::chain([
+                    ButtonAction::set_widget_value(self.id.to_string(), text),
+                    (self.on_success)(
+                        TextInputContext {
+                            context: Arc::new(input_context),
+                            message: Arc::new(message),
+                        },
+                        value,
+                    )
+                    .await,
+                ]))
+            }
             Err(err) => match &self.on_error {
                 Some(on_error) => Some(
                     on_error(
                         TextInputContext {
                             context: Arc::new(ctx.clone()),
+                            message: Arc::new(message),
                         },
                         err,
                     )

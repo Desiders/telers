@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use telers::types::CallbackQuery;
 
-use crate::entities::{ChatEvent, Context, DataMap, EventContext};
+use crate::entities::{ChatEvent, Context, DataMap, EventContext, RenderContext};
 
 /// Runtime data available while resolving a keyboard callback.
 ///
@@ -20,9 +20,22 @@ pub struct ClickContext {
     pub event_context: Arc<EventContext>,
     /// Request-scoped context populated by telers middlewares and filters.
     pub runtime_context: Arc<telers::Context>,
+    /// Current merged dialog and window getter data.
+    pub data: Arc<DataMap>,
 }
 
 impl ClickContext {
+    pub(crate) fn from_render_context(render: RenderContext, callback_data: &str) -> Self {
+        Self {
+            context: render.context,
+            callback_data: callback_data.to_owned(),
+            event: render.event,
+            event_context: render.event_context,
+            runtime_context: render.runtime_context,
+            data: render.data,
+        }
+    }
+
     #[inline]
     #[must_use]
     pub fn new(
@@ -38,7 +51,15 @@ impl ClickContext {
             event: Arc::new(event.clone()),
             event_context: Arc::new(event_context.clone()),
             runtime_context: Arc::new(runtime_context.clone()),
+            data: Arc::new(context.dialog_data.clone()),
         }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn with_data(mut self, data: DataMap) -> Self {
+        self.data = Arc::new(data);
+        self
     }
 
     #[inline]
@@ -80,6 +101,24 @@ mod tests {
         future::BoxFuture,
     };
 
+    #[tokio::test]
+    async fn click_reuses_render_context_and_getter_data() {
+        use crate::entities::{DataMap, RenderContext};
+        use std::sync::Arc;
+
+        let ctx = Context::new("", "state", Default::default());
+        let data = DataMap::from([("name".into(), "Alex".into())]);
+        RenderContext::with_test(&ctx, &data, |render| {
+            Box::pin(async move {
+                let click = ClickContext::from_render_context(render.clone(), "td:id:pick");
+                assert!(Arc::ptr_eq(&click.context, &render.context));
+                assert!(Arc::ptr_eq(&click.data, &render.data));
+                assert!(Arc::ptr_eq(&click.runtime_context, &render.runtime_context));
+            })
+        })
+        .await;
+    }
+
     impl ClickContext {
         #[allow(dead_code)]
         pub(crate) async fn with_test<R>(
@@ -87,6 +126,10 @@ mod tests {
             callback_data: &str,
             handle: impl FnOnce(ClickContext) -> BoxFuture<'static, R>,
         ) -> R {
+            handle(Self::for_test(ctx, callback_data)).await
+        }
+
+        pub(crate) fn for_test(ctx: &Context, callback_data: &str) -> Self {
             use telers::{
                 client::Reqwest,
                 types::{ChatPrivate, MessageText, User},
@@ -98,13 +141,9 @@ mod tests {
                     .from(User::new(10, false, "tester"))
                     .into(),
             );
-            let event_context =
-                EventContext::<Reqwest>::new(Bot::<Reqwest>::default(), event.clone());
+            let event_context = EventContext::new(Bot::<Reqwest>::default(), event.clone());
             let runtime_context = telers::Context::default();
-            let click =
-                ClickContext::new(ctx, callback_data, &event, &event_context, &runtime_context);
-
-            handle(click).await
+            Self::new(ctx, callback_data, &event, &event_context, &runtime_context)
         }
     }
 }

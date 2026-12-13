@@ -22,21 +22,29 @@ pub(crate) struct ParsedCallbackData<'a> {
     pub(crate) payload: Option<&'a str>,
 }
 
+fn split_callback_data(data: &str) -> Option<(&str, ParsedCallbackData<'_>)> {
+    let mut parts = data.splitn(4, ':');
+    if parts.next()? != CALLBACK_PREFIX {
+        return None;
+    }
+    let intent_id = parts.next()?;
+    let parsed = ParsedCallbackData {
+        target_id: parts.next()?,
+        payload: parts.next(),
+    };
+    Some((intent_id, parsed))
+}
+
+pub(crate) fn callback_intent_id(data: &str) -> Option<&str> {
+    split_callback_data(data).map(|(id, _)| id)
+}
+
 pub(crate) fn parse_callback_data<'a>(
     ctx: &Context,
     callback_data: &'a str,
 ) -> Option<ParsedCallbackData<'a>> {
-    let mut parts = callback_data.splitn(4, ':');
-    if parts.next()? != CALLBACK_PREFIX {
-        return None;
-    }
-    if parts.next()? != ctx.id {
-        return None;
-    }
-    Some(ParsedCallbackData {
-        target_id: parts.next()?,
-        payload: parts.next(),
-    })
+    let (intent_id, parsed) = split_callback_data(callback_data)?;
+    (intent_id == ctx.id).then_some(parsed)
 }
 
 #[cfg(test)]

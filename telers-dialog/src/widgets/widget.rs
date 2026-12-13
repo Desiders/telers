@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     entities::DataMap,
-    widgets::{text::MultiTextBuilder, FnText, FormatText},
+    widgets::{input::MultiInputBuilder, text::MultiTextBuilder, FnText, FormatText},
 };
 
 /// Normalized widget slots for a single window: text (always present),
@@ -51,7 +51,7 @@ pub fn text(val: impl Text) -> WidgetKind {
     WidgetKind::Text(Box::new(val))
 }
 
-/// Tag a closure rendering text from `dialog_data` as a window widget.
+/// Tag a closure rendering text from render data as a window widget.
 #[inline]
 #[must_use]
 pub fn fn_text<Renderer, Item>(renderer: Renderer) -> WidgetKind
@@ -140,7 +140,8 @@ pub(crate) fn ensure_widgets(widgets: impl IntoIterator<Item = WidgetKind>) -> W
         _ => Some(Box::new(
             inputs
                 .into_iter()
-                .fold(MultiInput::new(), MultiInput::input_boxed),
+                .fold(MultiInput::builder(), MultiInputBuilder::input_boxed)
+                .build(),
         )),
     };
     if link_previews.len() > 1 {

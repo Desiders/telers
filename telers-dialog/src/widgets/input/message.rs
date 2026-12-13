@@ -7,11 +7,24 @@ use telers::types::Message;
 use super::Input;
 use crate::{entities::Context, widgets::ButtonAction};
 
-/// Runtime inputs available to a [`MessageInput`] handler.
+/// Runtime inputs available to message handlers and input filters.
 #[derive(Clone, Debug)]
 pub struct MessageInputContext {
     /// Stored dialog context for the active intent.
     pub context: Arc<Context>,
+    /// Original message before conversion to the handler's type.
+    pub message: Arc<Message>,
+}
+
+impl MessageInputContext {
+    #[inline]
+    #[must_use]
+    pub fn new(context: &Context, message: &Message) -> Self {
+        Self {
+            context: Arc::new(context.clone()),
+            message: Arc::new(message.clone()),
+        }
+    }
 }
 
 /// Input widget that forwards strongly-typed incoming messages to an async handler.
@@ -67,9 +80,7 @@ where
     async fn handle_message(&self, ctx: &Context, message: Message) -> Option<ButtonAction> {
         Some(
             (self.handler)(
-                MessageInputContext {
-                    context: Arc::new(ctx.clone()),
-                },
+                MessageInputContext::new(ctx, &message),
                 message.try_into().ok()?,
             )
             .await,

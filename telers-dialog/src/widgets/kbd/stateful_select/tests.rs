@@ -15,6 +15,42 @@ async fn store_selected_minute(_click: ClickContext, minute: u8) -> ButtonAction
 }
 
 #[tokio::test]
+async fn selections_reject_removed_items_and_share_getter_data() {
+    let context = Context::new("", "state", Value::default());
+    let radio = Radio::builder("choice")
+        .items_getter(|data: &DataMap| {
+            data.get("items")
+                .and_then(telers::serialization::as_array)
+                .map_or_else(Vec::new, |items| {
+                    items
+                        .iter()
+                        .filter_map(|value| value.as_str())
+                        .map(str::to_owned)
+                        .collect()
+                })
+        })
+        .checked_renderer(|item, _| format!("[{item}]"))
+        .unchecked_renderer(|item, _| item.to_owned())
+        .id_getter(|item| item.to_owned())
+        .build();
+    let callback = format!("td:{}:choice:pear", context.id);
+    let radio = std::sync::Arc::new(radio);
+    ClickContext::with_test(&context, &callback, |click| {
+        let radio = radio.clone();
+        Box::pin(async move {
+            let click = click.with_data(DataMap::from([("items".into(), json!(["pear"]))]));
+            assert!(matches!(
+                radio.handle_callback(&click).await,
+                Some(ButtonAction::SetWidgetValue { .. })
+            ));
+            let click = click.with_data(DataMap::from([("items".into(), json!(["apple"]))]));
+            assert!(radio.handle_callback(&click).await.is_none());
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn radio_renders_checked_and_unchecked_items() {
     let ctx = Context::new("", "state", Value::default());
     let radio = Radio::builder("color")
@@ -206,6 +242,29 @@ async fn counter_can_hide_plus_and_minus_buttons() {
 
     assert_eq!(rows[0].len(), 1);
     assert_eq!(&*rows[0][0].text, "2");
+}
+
+#[tokio::test]
+async fn counter_ignores_callbacks_for_hidden_buttons() {
+    let ctx = Context::new("", "state", Value::default());
+    for (hidden, visible) in [("+", "-"), ("-", "+")] {
+        let counter = Counter::builder("qty")
+            .default(2.0)
+            .plus_hidden(hidden == "+")
+            .minus_hidden(hidden == "-")
+            .build();
+
+        assert!(counter
+            .handle_callback_for_test(&ctx, &format!("td:{}:qty:{hidden}", ctx.id))
+            .await
+            .is_none());
+        assert!(matches!(
+            counter
+                .handle_callback_for_test(&ctx, &format!("td:{}:qty:{visible}", ctx.id))
+                .await,
+            Some(ButtonAction::SetWidgetValue { .. })
+        ));
+    }
 }
 
 #[tokio::test]

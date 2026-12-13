@@ -7,7 +7,7 @@
 use telers_dialog::{
     async_trait,
     entities::{DataMap, RenderContext},
-    widgets::{keyboard, text, Counter, InlineKeyboard, Text},
+    widgets::{keyboard, text, Button, Counter, InlineKeyboard, Keyboard, Text},
     window, Dialog,
 };
 
@@ -57,19 +57,31 @@ impl Text for CounterProgress {
 }
 
 pub fn dialog() -> impl Dialog {
+    let counter = Counter::builder(COUNTER_ID)
+        .default(0.0)
+        .min(0.0)
+        .max(MAX_VALUE)
+        .build()
+        .shared();
+    let reset = Button::on_click("reset", "Reset counter", {
+        let counter = counter.clone();
+        move |click| {
+            let counter = counter.clone();
+            async move { counter.set_value(&click, 0.0).await }
+        }
+    });
     telers_dialog::dialog([window(
         STATE,
         [
             text("Counter & progress\n\nUse +/- to change the value; the bar tracks it."),
             text(CounterProgress),
+            keyboard(counter),
             keyboard(
-                Counter::builder(COUNTER_ID)
-                    .default(0.0)
-                    .min(0.0)
-                    .max(MAX_VALUE)
+                InlineKeyboard::builder()
+                    .row([reset])
+                    .row([main_menu_button()])
                     .build(),
             ),
-            keyboard(InlineKeyboard::builder().row([main_menu_button()]).build()),
         ],
     )])
 }

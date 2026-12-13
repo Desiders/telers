@@ -2,6 +2,7 @@
 
 mod base;
 mod case;
+mod fallback;
 mod format;
 mod list;
 mod multi;
@@ -11,8 +12,9 @@ mod scrolling;
 #[cfg(feature = "template")]
 mod template;
 
-pub use base::{FnText, Text};
+pub use base::{ConditionalText, FnText, Text};
 pub use case::Case;
+pub use fallback::FirstText;
 pub use format::FormatText;
 pub use list::ListText;
 pub use multi::{MultiText, MultiTextBuilder};

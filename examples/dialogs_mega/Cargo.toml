@@ -15,3 +15,6 @@ telers-dialog = { path = "../../telers-dialog", default-features = false, featur
 tokio = { version = "1.36", features = ["macros"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+telers-dialog = { path = "../../telers-dialog", default-features = false, features = ["test-tools"] }

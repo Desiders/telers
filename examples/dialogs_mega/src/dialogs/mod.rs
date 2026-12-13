@@ -4,13 +4,18 @@
 //! dialog, plus the state ids it owns. The [`main_menu`] dialog links to the
 //! others by starting their entry state.
 
+pub mod background;
 pub mod button_actions;
 pub mod buttons;
 pub mod calendar;
+pub mod composition;
 pub mod counter;
+pub mod data_getters;
 pub mod inputs;
 pub mod layouts;
+pub mod lifecycle;
 pub mod link_preview;
+pub mod list_groups;
 pub mod main_menu;
 pub mod media;
 pub mod multiwidget;

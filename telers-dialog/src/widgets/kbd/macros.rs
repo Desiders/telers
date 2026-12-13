@@ -93,11 +93,8 @@ macro_rules! impl_reply_keyboard_options_setters {
         }
 
         /// Set the input-field placeholder displayed while the keyboard is open.
-        pub fn input_field_placeholder(
-            mut self,
-            value: impl Into<std::borrow::Cow<'static, str>>,
-        ) -> Self {
-            self.options.input_field_placeholder = Some(value.into());
+        pub fn input_field_placeholder(mut self, value: impl $crate::widgets::Text) -> Self {
+            self.options.input_field_placeholder = Some(std::sync::Arc::new(value));
             self
         }
 
@@ -110,3 +107,59 @@ macro_rules! impl_reply_keyboard_options_setters {
 }
 
 pub(crate) use impl_reply_keyboard_options_setters;
+
+/// Share style and emoji setters across inline, reply and request buttons.
+macro_rules! impl_button_appearance_setters {
+    () => {
+        /// Apply the given style to this button.
+        #[must_use]
+        pub fn style(mut self, style: $crate::widgets::ButtonStyle) -> Self {
+            self.appearance = self.appearance.with_style(style);
+            self
+        }
+
+        /// Compute the style from the current render data.
+        #[must_use]
+        pub fn style_dynamic<F>(mut self, renderer: F) -> Self
+        where
+            F: AsyncFn($crate::entities::RenderContext) -> Option<$crate::widgets::ButtonStyle>
+                + async_fn_traits::AsyncFn1<
+                    $crate::entities::RenderContext,
+                    Output = Option<$crate::widgets::ButtonStyle>,
+                > + Send
+                + Sync
+                + 'static,
+            <F as async_fn_traits::AsyncFn1<$crate::entities::RenderContext>>::OutputFuture:
+                Send + 'static,
+        {
+            self.appearance = self.appearance.with_style_dynamic(renderer);
+            self
+        }
+
+        /// Set the custom emoji shown before the button text.
+        #[must_use]
+        pub fn icon_custom_emoji_id(
+            mut self,
+            value: impl Into<std::borrow::Cow<'static, str>>,
+        ) -> Self {
+            self.appearance = self.appearance.with_emoji(value.into());
+            self
+        }
+
+        /// Render the custom emoji ID from dialog data.
+        #[must_use]
+        pub fn icon_custom_emoji_id_dynamic(mut self, value: impl $crate::widgets::Text) -> Self {
+            self.appearance = self.appearance.with_emoji(value);
+            self
+        }
+
+        /// Set the style and emoji together.
+        #[must_use]
+        pub fn appearance(mut self, appearance: $crate::widgets::ButtonAppearance) -> Self {
+            self.appearance = appearance;
+            self
+        }
+    };
+}
+
+pub(crate) use impl_button_appearance_setters;
