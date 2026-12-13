@@ -37,6 +37,13 @@ pub struct ListGroup<Kbd, ItemsGetter, ItemsIter, Item, IdGetter, Id> {
 #[bon]
 impl<Kbd, ItemsGetter, ItemsIter, Item, IdGetter, Id>
     ListGroup<Kbd, ItemsGetter, ItemsIter, Item, IdGetter, Id>
+where
+    Kbd: Keyboard,
+    ItemsGetter: Fn(&DataMap) -> ItemsIter,
+    ItemsIter: IntoIterator<Item = Item>,
+    Item: Serialize,
+    IdGetter: Fn(&Item) -> Id,
+    Id: Display,
 {
     #[builder]
     #[must_use]
@@ -48,15 +55,7 @@ impl<Kbd, ItemsGetter, ItemsIter, Item, IdGetter, Id>
         #[builder(default = 0)] page_size: usize,
         on_page_changed: Option<OnPageChanged>,
         when: Option<WhenCondition>,
-    ) -> Self
-    where
-        Kbd: Keyboard,
-        ItemsGetter: Fn(&DataMap) -> ItemsIter,
-        ItemsIter: IntoIterator<Item = Item>,
-        Item: Serialize,
-        IdGetter: Fn(&Item) -> Id,
-        Id: Display,
-    {
+    ) -> Self {
         Self {
             base_scroll: BaseScroll::new(id, on_page_changed),
             kbd,
@@ -84,6 +83,55 @@ impl<Kbd, ItemsGetter, ItemsIter, Item, IdGetter, Id>
         widget_id: &str,
     ) -> Option<&'a Data> {
         ctx.widget_value(&self.item_widget_key(item_id, widget_id))
+    }
+
+    /// Build an action for an existing item, even if it is on another page.
+    pub async fn item_action<F, Fut>(
+        &self,
+        click: &ClickContext,
+        item_id: &str,
+        action: F,
+    ) -> Option<ButtonAction>
+    where
+        F: FnOnce(ClickContext) -> Fut,
+        Fut: std::future::Future<Output = ButtonAction>,
+    {
+        let scoped = self.item_context(click, item_id, false)?;
+        Some(scope_action(
+            action(scoped).await,
+            &self.item_prefix(item_id),
+            click.widget_data(),
+        ))
+    }
+
+    fn item_context(
+        &self,
+        click: &ClickContext,
+        item_id: &str,
+        visible_only: bool,
+    ) -> Option<ClickContext> {
+        let ctx = click.context.as_ref();
+        let data = click.data.as_ref();
+        let items = (self.items_getter)(data).into_iter().collect::<Vec<_>>();
+        let range = self.page_range(items.len(), self.base_scroll.get_page(ctx));
+        let end = if visible_only { range.end } else { items.len() };
+        let (pos, item) = items[..end]
+            .iter()
+            .enumerate()
+            .find(|(_, item)| (self.id_getter)(item).to_string() == item_id)?;
+        if visible_only && !range.contains(&pos) {
+            return None;
+        }
+        let mut scoped = click.clone();
+        scoped.context = Arc::new(self.scoped_context(ctx, item_id));
+        scoped.data = Arc::new(item_data(
+            data,
+            &scoped.context.widget_data,
+            item,
+            item_id,
+            pos,
+        )?);
+        Some(scoped)
     }
 
     fn item_prefix(&self, item_id: &str) -> String {
@@ -366,24 +414,7 @@ where
             return self.base_scroll.handle_callback(ctx, &callback).await;
         }
         let (item_id, inner_callback) = split_item_callback(payload)?;
-        let items = (self.items_getter)(data).into_iter().collect::<Vec<_>>();
-        let range = self.page_range(items.len(), self.get_page(ctx));
-        let (pos, item) = items[..range.end]
-            .iter()
-            .enumerate()
-            .find(|(_, item)| (self.id_getter)(item).to_string() == item_id)?;
-        if !range.contains(&pos) {
-            return None;
-        }
-        let mut scoped = click.clone();
-        scoped.context = Arc::new(self.scoped_context(ctx, item_id));
-        scoped.data = Arc::new(item_data(
-            data,
-            &scoped.context.widget_data,
-            item,
-            item_id,
-            pos,
-        )?);
+        let mut scoped = self.item_context(click, item_id, true)?;
         let mut inner_parts = inner_callback.splitn(2, ':');
         scoped.callback_data = format_callback_data(ctx, inner_parts.next()?, inner_parts.next());
         if !self
@@ -437,6 +468,45 @@ mod tests {
                     .build(),
             )
             .build()
+    }
+
+    #[tokio::test]
+    async fn programmatic_item_updates_are_scoped_even_on_another_page() {
+        let click = ClickContext::for_test(&context(), "");
+        let check = Checkbox::builder("flag")
+            .checked_text("Yes")
+            .unchecked_text("No")
+            .build()
+            .shared();
+        let list = ListGroup::builder("list")
+            .page_size(1)
+            .items_getter(|_data| ["a", "b"])
+            .id_getter(|item| *item)
+            .kbd(check.clone())
+            .build();
+        assert!(list.set_page(&click, 2).await.is_none());
+        assert!(
+            matches!(list.set_page(&click, 1).await, Some(ButtonAction::SetWidgetValue { value, .. }) if value == json!(1))
+        );
+        assert!(list
+            .item_action(&click, "unknown", |_| async { panic!("unknown item") })
+            .await
+            .is_none());
+        let action = list
+            .item_action(&click, "b", |item| async move {
+                assert_eq!(item.data["item_id"], "b");
+                check.set_checked(&item, true).await
+            })
+            .await;
+        let Some(ButtonAction::SetWidgetValue {
+            key,
+            value,
+        }) = action
+        else {
+            panic!("expected a checkbox value");
+        };
+        assert_eq!(key, list.item_widget_key("b", "flag"));
+        assert_eq!(value, json!(true));
     }
 
     #[tokio::test]

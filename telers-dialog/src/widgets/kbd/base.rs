@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use std::sync::Arc;
 use telers::types::{InlineKeyboardMarkup, ReplyMarkup};
 use tracing::warn;
 
@@ -13,6 +14,15 @@ use crate::entities::{Context, DataMap, RenderContext};
 /// callback data that belongs to the widget.
 #[async_trait]
 pub trait Keyboard: Send + Sync + 'static {
+    /// Share a configured keyboard with handlers that update it.
+    #[must_use]
+    fn shared(self) -> Arc<Self>
+    where
+        Self: Sized,
+    {
+        Arc::new(self)
+    }
+
     /// Render reply markup for the current dialog context.
     async fn render_keyboard(&self, render_ctx: &RenderContext) -> Option<ReplyMarkup>;
 
@@ -64,6 +74,21 @@ pub trait Keyboard: Send + Sync + 'static {
         let runtime_context = telers::Context::default();
         let click = ClickContext::new(ctx, callback_data, &event, &event_context, &runtime_context);
         self.handle_callback(&click).await
+    }
+}
+
+#[async_trait]
+impl<K: Keyboard + ?Sized> Keyboard for Arc<K> {
+    async fn render_keyboard(&self, ctx: &RenderContext) -> Option<ReplyMarkup> {
+        (**self).render_keyboard(ctx).await
+    }
+
+    async fn is_visible(&self, ctx: &Context, data: &DataMap) -> bool {
+        (**self).is_visible(ctx, data).await
+    }
+
+    async fn handle_callback(&self, click: &ClickContext) -> Option<ButtonAction> {
+        (**self).handle_callback(click).await
     }
 }
 

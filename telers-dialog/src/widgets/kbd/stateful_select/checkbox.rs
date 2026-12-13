@@ -39,7 +39,12 @@ pub struct Checkbox<WidgetId, CheckedText, UncheckedText> {
 }
 
 #[bon]
-impl<WidgetId, CheckedText, UncheckedText> Checkbox<WidgetId, CheckedText, UncheckedText> {
+impl<WidgetId, CheckedText, UncheckedText> Checkbox<WidgetId, CheckedText, UncheckedText>
+where
+    WidgetId: Display,
+    CheckedText: Text,
+    UncheckedText: Text,
+{
     /// Create a checkbox widget.
     #[builder]
     #[must_use]
@@ -54,12 +59,7 @@ impl<WidgetId, CheckedText, UncheckedText> Checkbox<WidgetId, CheckedText, Unche
         on_state_changed: Option<OnStateChanged>,
         checked_appearance: Option<ButtonAppearance>,
         unchecked_appearance: Option<ButtonAppearance>,
-    ) -> Self
-    where
-        WidgetId: Display,
-        CheckedText: Text,
-        UncheckedText: Text,
-    {
+    ) -> Self {
         Self {
             id,
             checked_text,
@@ -72,6 +72,23 @@ impl<WidgetId, CheckedText, UncheckedText> Checkbox<WidgetId, CheckedText, Unche
             checked_appearance,
             unchecked_appearance,
         }
+    }
+
+    #[must_use]
+    pub fn is_checked(&self, ctx: &Context) -> bool {
+        ctx.widget_value_as(&self.id.to_string())
+            .unwrap_or(self.default)
+    }
+
+    pub async fn set_checked(&self, click: &ClickContext, checked: bool) -> ButtonAction {
+        state_changed_action(
+            click,
+            self.id.to_string(),
+            Some(self.is_checked(&click.context).into()),
+            checked.into(),
+            self.on_state_changed.as_ref(),
+        )
+        .await
     }
 }
 
@@ -104,10 +121,7 @@ where
         if !self.is_visible(ctx, data).await {
             return None;
         }
-        let widget_id = self.id.to_string();
-        let is_checked = ctx
-            .widget_value_as::<bool>(&widget_id)
-            .unwrap_or(self.default);
+        let is_checked = self.is_checked(ctx);
         let next_value = (!is_checked).to_string();
         let text = if is_checked {
             self.checked_text.render_text_in_context(render_ctx).await
@@ -178,18 +192,6 @@ where
             checked,
             "Resolved checkbox toggle callback"
         );
-        let previous = ctx
-            .widget_value_as::<bool>(&self.id.to_string())
-            .unwrap_or(self.default);
-        Some(
-            state_changed_action(
-                click,
-                self.id.to_string(),
-                Some(previous.into()),
-                checked.into(),
-                self.on_state_changed.as_ref(),
-            )
-            .await,
-        )
+        Some(self.set_checked(click, checked).await)
     }
 }

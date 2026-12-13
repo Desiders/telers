@@ -110,12 +110,38 @@ impl BaseScroll {
     }
 }
 
+fn render_context(click: &ClickContext) -> RenderContext {
+    RenderContext {
+        context: click.context.clone(),
+        data: click.data.clone(),
+        event: click.event.clone(),
+        event_context: click.event_context.clone(),
+        runtime_context: click.runtime_context.clone(),
+    }
+}
+
 /// Scroll-capable widget that owns page state via [`BaseScroll`].
 #[async_trait]
 pub trait Scroll: Send + Sync + 'static {
     fn base_scroll(&self) -> &BaseScroll;
 
     async fn get_page_count(&self, render_ctx: RenderContext) -> usize;
+
+    /// Jump to an existing page and run the configured page-change hook.
+    async fn set_page(&self, click: &ClickContext, page: usize) -> Option<ButtonAction> {
+        if page >= self.get_page_count(render_context(click)).await {
+            return None;
+        }
+        Some(
+            page_action(
+                self.widget_id(),
+                self.get_page(&click.context),
+                page,
+                self.on_page_changed(),
+            )
+            .await,
+        )
+    }
 
     #[must_use]
     fn widget_id(&self) -> &str {
@@ -130,6 +156,17 @@ pub trait Scroll: Send + Sync + 'static {
     #[must_use]
     fn on_page_changed(&self) -> Option<&OnPageChanged> {
         self.base_scroll().on_page_changed()
+    }
+}
+
+#[async_trait]
+impl<S: Scroll + ?Sized> Scroll for Arc<S> {
+    fn base_scroll(&self) -> &BaseScroll {
+        (**self).base_scroll()
+    }
+
+    async fn get_page_count(&self, render_ctx: RenderContext) -> usize {
+        (**self).get_page_count(render_ctx).await
     }
 }
 
@@ -354,6 +391,28 @@ pub(super) fn render_fixed_width_page(
     Some((rows, pages_count))
 }
 
+async fn page_action(
+    widget_id: &str,
+    old_page: usize,
+    page: usize,
+    on_page_changed: Option<&OnPageChanged>,
+) -> ButtonAction {
+    let current_action = ButtonAction::set_widget_value(widget_id.to_owned(), Value::from(page));
+    match on_page_changed {
+        Some(on_page_changed) => ButtonAction::chain([
+            current_action,
+            on_page_changed
+                .call(PageChange {
+                    widget_id: widget_id.into(),
+                    old_page,
+                    new_page: page,
+                })
+                .await,
+        ]),
+        None => current_action,
+    }
+}
+
 pub(super) fn handle_pager_callback<'a>(
     ctx: &'a Context,
     widget_id: &'a str,
@@ -375,21 +434,7 @@ pub(super) fn handle_pager_callback<'a>(
             page,
             "Resolved pager navigation callback"
         );
-        let current_action =
-            ButtonAction::set_widget_value(widget_id.to_owned(), Value::from(page));
-        Some(match on_page_changed {
-            Some(on_page_changed) => ButtonAction::chain([
-                current_action,
-                on_page_changed
-                    .call(PageChange {
-                        widget_id: widget_id.into(),
-                        old_page,
-                        new_page: page,
-                    })
-                    .await,
-            ]),
-            None => current_action,
-        })
+        Some(page_action(widget_id, old_page, page, on_page_changed).await)
     })
 }
 
@@ -405,13 +450,7 @@ pub(super) async fn handle_bounded_pager_callback(
         return None;
     }
     let target = parsed.payload?.parse::<usize>().ok()?;
-    let render_ctx = RenderContext {
-        context: click.context.clone(),
-        data: click.data.clone(),
-        event: click.event.clone(),
-        event_context: click.event_context.clone(),
-        runtime_context: click.runtime_context.clone(),
-    };
+    let render_ctx = render_context(click);
     if target >= page_count_getter.page_count(&render_ctx).await {
         return None;
     }

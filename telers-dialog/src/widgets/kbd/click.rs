@@ -126,6 +126,10 @@ mod tests {
             callback_data: &str,
             handle: impl FnOnce(ClickContext) -> BoxFuture<'static, R>,
         ) -> R {
+            handle(Self::for_test(ctx, callback_data)).await
+        }
+
+        pub(crate) fn for_test(ctx: &Context, callback_data: &str) -> Self {
             use telers::{
                 client::Reqwest,
                 types::{ChatPrivate, MessageText, User},
@@ -139,10 +143,7 @@ mod tests {
             );
             let event_context = EventContext::new(Bot::<Reqwest>::default(), event.clone());
             let runtime_context = telers::Context::default();
-            let click =
-                ClickContext::new(ctx, callback_data, &event, &event_context, &runtime_context);
-
-            handle(click).await
+            Self::new(ctx, callback_data, &event, &event_context, &runtime_context)
         }
     }
 }

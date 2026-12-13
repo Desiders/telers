@@ -683,6 +683,24 @@ where
         state
     }
 
+    pub async fn state(&self, click: &ClickContext) -> CalendarState {
+        let config = self.config_for(&click.context, &click.data).await;
+        self.read_state(&click.context, &config)
+    }
+
+    pub async fn set_scope(&self, click: &ClickContext, scope: CalendarScope) -> ButtonAction {
+        let mut state = self.state(click).await;
+        state.current_scope = scope;
+        self.state_action(state)
+    }
+
+    pub async fn set_offset(&self, click: &ClickContext, offset: CalendarDate) -> ButtonAction {
+        let config = self.config_for(&click.context, &click.data).await;
+        let mut state = self.read_state(&click.context, &config);
+        state.current_offset = offset.clamp(config.min_date, config.max_date);
+        self.state_action(state)
+    }
+
     fn state_action(&self, state: CalendarState) -> ButtonAction {
         ButtonAction::set_widget_value(self.widget_id(), state.to_value())
     }
@@ -1389,6 +1407,44 @@ mod tests {
 
     fn test_config() -> CalendarConfig {
         CalendarConfig::builder().today(date(2026, 4, 12)).build()
+    }
+
+    #[tokio::test]
+    async fn programmatic_navigation_preserves_scope_and_clamps_the_offset() {
+        let calendar = Calendar::builder("cal")
+            .config(
+                CalendarConfig::builder()
+                    .min_date(date(2026, 1, 1))
+                    .max_date(date(2026, 12, 31))
+                    .build(),
+            )
+            .build();
+        let mut ctx = Context::new("", "state", telers::serialization::Value::default());
+        let initial = CalendarState::new(CalendarScope::Years, date(2026, 4, 12));
+        ctx.widget_data.insert("cal".into(), initial.to_value());
+        ClickContext::with_test(&ctx, "", |click| {
+            Box::pin(async move {
+                let action = calendar.set_offset(&click, date(2030, 1, 1)).await;
+                let ButtonAction::SetWidgetValue {
+                    value, ..
+                } = action
+                else {
+                    panic!("expected calendar state");
+                };
+                let expected = CalendarState::new(CalendarScope::Years, date(2026, 12, 31));
+                assert_eq!(value, expected.to_value());
+                let action = calendar.set_scope(&click, CalendarScope::Months).await;
+                let ButtonAction::SetWidgetValue {
+                    value, ..
+                } = action
+                else {
+                    panic!("expected calendar state");
+                };
+                let expected = CalendarState::new(CalendarScope::Months, date(2026, 4, 12));
+                assert_eq!(value, expected.to_value());
+            })
+        })
+        .await;
     }
 
     #[test]

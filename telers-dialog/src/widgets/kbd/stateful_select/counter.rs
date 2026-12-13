@@ -81,7 +81,10 @@ fn normalize_bounds(min: f64, max: f64) -> (f64, f64) {
 }
 
 #[bon]
-impl<WidgetId> Counter<WidgetId> {
+impl<WidgetId> Counter<WidgetId>
+where
+    WidgetId: Display,
+{
     /// Create a counter widget.
     #[builder]
     #[must_use]
@@ -103,10 +106,7 @@ impl<WidgetId> Counter<WidgetId> {
         minus_appearance: Option<ButtonAppearance>,
         value_appearance: Option<ButtonAppearance>,
         plus_appearance: Option<ButtonAppearance>,
-    ) -> Self
-    where
-        WidgetId: Display,
-    {
+    ) -> Self {
         let (min, max) = normalize_bounds(min, max);
         let increment = if increment.is_finite() {
             increment
@@ -140,6 +140,28 @@ impl<WidgetId> Counter<WidgetId> {
             plus_appearance,
         }
     }
+
+    #[must_use]
+    pub fn value(&self, ctx: &Context) -> f64 {
+        ctx.widget_value_as::<f64>(&self.id.to_string())
+            .unwrap_or(self.default)
+            .clamp(self.min, self.max)
+    }
+
+    /// Clamp a finite value to the configured range and run the change hook.
+    pub async fn set_value(&self, click: &ClickContext, value: f64) -> ButtonAction {
+        if !value.is_finite() {
+            return ButtonAction::noop();
+        }
+        state_changed_action(
+            click,
+            self.id.to_string(),
+            Some(self.value(&click.context).into()),
+            value.clamp(self.min, self.max).into(),
+            self.on_state_changed.as_ref(),
+        )
+        .await
+    }
 }
 
 impl<S, WidgetId> CounterBuilder<WidgetId, S>
@@ -165,11 +187,7 @@ where
         if !self.is_visible(ctx, data).await {
             return None;
         }
-        let widget_id = self.id.to_string();
-        let value = ctx
-            .widget_value_as::<f64>(&widget_id)
-            .unwrap_or(self.default)
-            .clamp(self.min, self.max);
+        let value = self.value(ctx);
 
         let mut rows = Vec::new();
         for row in &self.header_rows {
@@ -235,10 +253,7 @@ where
             return None;
         }
 
-        let current = ctx
-            .widget_value_as::<f64>(&self.id.to_string())
-            .unwrap_or(self.default)
-            .clamp(self.min, self.max);
+        let current = self.value(ctx);
 
         match parsed.payload? {
             "+" if !self.plus_hidden => {
@@ -255,16 +270,7 @@ where
                     next,
                     "Resolved counter increment callback"
                 );
-                Some(
-                    state_changed_action(
-                        click,
-                        self.id.to_string(),
-                        Some(current.into()),
-                        next.into(),
-                        self.on_state_changed.as_ref(),
-                    )
-                    .await,
-                )
+                Some(self.set_value(click, next).await)
             }
             "-" if !self.minus_hidden => {
                 let mut next = current - self.increment;
@@ -280,16 +286,7 @@ where
                     next,
                     "Resolved counter decrement callback"
                 );
-                Some(
-                    state_changed_action(
-                        click,
-                        self.id.to_string(),
-                        Some(current.into()),
-                        next.into(),
-                        self.on_state_changed.as_ref(),
-                    )
-                    .await,
-                )
+                Some(self.set_value(click, next).await)
             }
             "" => Some(ButtonAction::noop()),
             _ => None,

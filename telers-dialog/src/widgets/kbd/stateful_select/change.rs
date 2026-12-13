@@ -153,6 +153,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn programmatic_changes_respect_configuration_and_notify_handlers() {
+        use crate::widgets::ClickContext;
+        let click = ClickContext::for_test(&context(), "");
+        let counter = Counter::builder("count")
+            .min(0.0)
+            .max(5.0)
+            .default(1.0)
+            .on_state_changed(observer(json!(5.0), Some(json!(1.0))))
+            .build()
+            .shared();
+        assert_eq!(counter.value(&click.context), 1.0);
+        let action = counter.set_value(&click, 10.0).await;
+        let ButtonAction::Chain(actions) = action else {
+            panic!("expected a change hook");
+        };
+        assert!(
+            matches!(&actions[1], ButtonAction::SetDialogValue { value, .. } if value == "count")
+        );
+        assert!(matches!(
+            counter.set_value(&click, f64::NAN).await,
+            ButtonAction::Noop
+        ));
+    }
+
+    #[tokio::test]
+    async fn programmatic_selection_respects_item_ids_and_limits() {
+        let click = super::ClickContext::for_test(&context(), "");
+        let select = Multiselect::builder("multi")
+            .items_getter(|_data| ["apple", "pear"])
+            .checked_renderer(|item, _data| *item)
+            .unchecked_renderer(|item, _data| *item)
+            .id_getter(|item| *item)
+            .max_selected(1)
+            .min_selected(1)
+            .build();
+        assert!(select.set_checked(&click, "missing", true).await.is_none());
+        let click = super::with_widget_value(&click, "multi".into(), json!(["pear"]));
+        assert!(select.is_checked(&click.context, "pear"));
+        for (item, checked) in [("apple", true), ("pear", false), ("pear", true)] {
+            assert!(matches!(
+                select.set_checked(&click, item, checked).await,
+                Some(ButtonAction::Noop)
+            ));
+        }
+        assert!(matches!(
+            select.reset_checked(&click).await,
+            ButtonAction::Noop
+        ));
+    }
+
+    #[tokio::test]
+    async fn programmatic_time_respects_minute_precision() {
+        use crate::widgets::TimeSelect;
+        use time::Time;
+        let click = super::ClickContext::for_test(&context(), "");
+        let time = TimeSelect::builder("time").minute_precision(10).build();
+        assert!(matches!(
+            time.set_value(&click, Time::from_hms(11, 5, 0).ok()).await,
+            ButtonAction::Noop
+        ));
+        let action = time.set_value(&click, Time::from_hms(11, 10, 0).ok()).await;
+        let ButtonAction::SetWidgetValue {
+            value, ..
+        } = action
+        else {
+            panic!("expected a time");
+        };
+        assert_eq!(value, json!([11, 10]));
+    }
+
+    #[tokio::test]
     async fn checkbox_callback_observes_new_state_without_mutating_original_context() {
         let expected = json!(true);
         let keyboard = Checkbox::builder("check")

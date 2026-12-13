@@ -80,6 +80,15 @@ impl<
         IdGetter,
         Id,
     >
+where
+    WidgetId: Display,
+    ItemsGetter: Fn(&DataMap) -> ItemsIter,
+    ItemsIter: IntoIterator<Item = Item>,
+    CheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
+    UncheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
+    ItemStr: Into<Box<str>>,
+    IdGetter: Fn(&Item) -> Id,
+    Id: Display,
 {
     /// Build a [`Multiselect`] widget. `min_selected = 0` disables the lower
     /// bound; `max_selected = 0` disables the upper bound.
@@ -99,17 +108,7 @@ impl<
         on_state_changed: Option<OnStateChanged>,
         checked_appearance: Option<ButtonAppearance>,
         unchecked_appearance: Option<ButtonAppearance>,
-    ) -> Self
-    where
-        WidgetId: Display,
-        ItemsGetter: Fn(&DataMap) -> ItemsIter,
-        ItemsIter: IntoIterator<Item = Item>,
-        CheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
-        UncheckedRenderer: Fn(&Item, &DataMap) -> ItemStr,
-        ItemStr: Into<Box<str>>,
-        IdGetter: Fn(&Item) -> Id,
-        Id: Display,
-    {
+    ) -> Self {
         Self {
             id,
             items_getter,
@@ -127,6 +126,108 @@ impl<
 
             marker: PhantomData,
         }
+    }
+
+    #[must_use]
+    pub fn get_checked(&self, ctx: &Context) -> Vec<String> {
+        read_checked_list(ctx, &self.id.to_string())
+    }
+
+    #[must_use]
+    pub fn is_checked(&self, ctx: &Context, item_id: &str) -> bool {
+        self.get_checked(ctx).iter().any(|id| id == item_id)
+    }
+
+    /// Clear the selection when the configured minimum permits it.
+    pub async fn reset_checked(&self, click: &ClickContext) -> ButtonAction {
+        if self.min_selected > 0 {
+            return ButtonAction::noop();
+        }
+        let old = self.get_checked(&click.context);
+        state_changed_action(
+            click,
+            self.id.to_string(),
+            Some(telers::serialization::json!(old)),
+            telers::serialization::json!([]),
+            self.on_state_changed.as_ref(),
+        )
+        .await
+    }
+
+    /// Return no action if the item is absent from the current data.
+    pub async fn set_checked(
+        &self,
+        click: &ClickContext,
+        item_id: &str,
+        checked: bool,
+    ) -> Option<ButtonAction> {
+        self.change_checked(click, item_id, Some(checked)).await
+    }
+
+    async fn change_checked(
+        &self,
+        click: &ClickContext,
+        payload: &str,
+        selected: Option<bool>,
+    ) -> Option<ButtonAction> {
+        let ctx = click.context.as_ref();
+        let data = click.data.as_ref();
+        if !(self.items_getter)(data)
+            .into_iter()
+            .any(|item| (self.id_getter)(&item).to_string() == payload)
+        {
+            return None;
+        }
+        let widget_id = self.id.to_string();
+        let mut checked = read_checked_list(ctx, &widget_id);
+        if selected.is_some_and(|value| value == checked.iter().any(|id| id == payload)) {
+            return Some(ButtonAction::noop());
+        }
+        let previous = telers::serialization::json!(checked.clone());
+
+        if let Some(pos) = checked.iter().position(|id| id == payload) {
+            if self.min_selected > 0 && checked.len() <= self.min_selected {
+                debug!(
+                    context_id = %ctx.id,
+                    widget_id = %self.id,
+                    item_id = payload,
+                    min = self.min_selected,
+                    "Multiselect min_selected constraint prevents uncheck"
+                );
+                return Some(ButtonAction::noop());
+            }
+            checked.remove(pos);
+        } else {
+            if self.max_selected > 0 && checked.len() >= self.max_selected {
+                debug!(
+                    context_id = %ctx.id,
+                    widget_id = %self.id,
+                    item_id = payload,
+                    max = self.max_selected,
+                    "Multiselect max_selected constraint prevents check"
+                );
+                return Some(ButtonAction::noop());
+            }
+            checked.push(payload.to_owned());
+        }
+
+        debug!(
+            context_id = %ctx.id,
+            widget_id = %self.id,
+            item_id = payload,
+            count = checked.len(),
+            "Resolved multiselect toggle callback"
+        );
+        Some(
+            state_changed_action(
+                click,
+                widget_id,
+                Some(previous),
+                telers::serialization::json!(checked),
+                self.on_state_changed.as_ref(),
+            )
+            .await,
+        )
     }
 }
 
@@ -283,60 +384,7 @@ where
         if parsed.target_id != self.id.to_string() {
             return None;
         }
-        let payload = parsed.payload?;
-        if !(self.items_getter)(data)
-            .into_iter()
-            .any(|item| (self.id_getter)(&item).to_string() == payload)
-        {
-            return None;
-        }
-        let widget_id = self.id.to_string();
-        let mut checked = read_checked_list(ctx, &widget_id);
-        let previous = telers::serialization::json!(checked.clone());
-
-        if let Some(pos) = checked.iter().position(|id| id == payload) {
-            if self.min_selected > 0 && checked.len() <= self.min_selected {
-                debug!(
-                    context_id = %ctx.id,
-                    widget_id = %self.id,
-                    item_id = payload,
-                    min = self.min_selected,
-                    "Multiselect min_selected constraint prevents uncheck"
-                );
-                return Some(ButtonAction::noop());
-            }
-            checked.remove(pos);
-        } else {
-            if self.max_selected > 0 && checked.len() >= self.max_selected {
-                debug!(
-                    context_id = %ctx.id,
-                    widget_id = %self.id,
-                    item_id = payload,
-                    max = self.max_selected,
-                    "Multiselect max_selected constraint prevents check"
-                );
-                return Some(ButtonAction::noop());
-            }
-            checked.push(payload.to_owned());
-        }
-
-        debug!(
-            context_id = %ctx.id,
-            widget_id = %self.id,
-            item_id = payload,
-            count = checked.len(),
-            "Resolved multiselect toggle callback"
-        );
-        Some(
-            state_changed_action(
-                click,
-                widget_id,
-                Some(previous),
-                telers::serialization::json!(checked),
-                self.on_state_changed.as_ref(),
-            )
-            .await,
-        )
+        self.change_checked(click, parsed.payload?, None).await
     }
 }
 

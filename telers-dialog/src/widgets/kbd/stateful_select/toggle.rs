@@ -40,6 +40,14 @@ pub struct Toggle<WidgetId, ItemsGetter, ItemsIter, Item, ItemRenderer, ItemStr,
 #[bon]
 impl<WidgetId, ItemsGetter, ItemsIter, Item, ItemRenderer, ItemStr, IdGetter, Id>
     Toggle<WidgetId, ItemsGetter, ItemsIter, Item, ItemRenderer, ItemStr, IdGetter, Id>
+where
+    WidgetId: Display,
+    ItemsGetter: Fn(&DataMap) -> ItemsIter,
+    ItemsIter: IntoIterator<Item = Item>,
+    ItemRenderer: Fn(&Item, &DataMap) -> ItemStr,
+    ItemStr: Into<Box<str>>,
+    IdGetter: Fn(&Item) -> Id,
+    Id: Display,
 {
     /// Build a [`Toggle`] widget.
     #[builder]
@@ -54,16 +62,7 @@ impl<WidgetId, ItemsGetter, ItemsIter, Item, ItemRenderer, ItemStr, IdGetter, Id
         when: Option<WhenCondition>,
         on_state_changed: Option<OnStateChanged>,
         appearance: Option<ButtonAppearance>,
-    ) -> Self
-    where
-        WidgetId: Display,
-        ItemsGetter: Fn(&DataMap) -> ItemsIter,
-        ItemsIter: IntoIterator<Item = Item>,
-        ItemRenderer: Fn(&Item, &DataMap) -> ItemStr,
-        ItemStr: Into<Box<str>>,
-        IdGetter: Fn(&Item) -> Id,
-        Id: Display,
-    {
+    ) -> Self {
         Self {
             id,
             items_getter,
@@ -77,6 +76,54 @@ impl<WidgetId, ItemsGetter, ItemsIter, Item, ItemRenderer, ItemStr, IdGetter, Id
 
             marker: PhantomData,
         }
+    }
+
+    #[must_use]
+    pub fn get_checked(&self, click: &ClickContext) -> Option<String> {
+        let selected = click
+            .context
+            .widget_value_as::<String>(&self.id.to_string());
+        let mut ids = (self.items_getter)(&click.data)
+            .into_iter()
+            .map(|item| (self.id_getter)(&item).to_string());
+        let first = ids.next()?;
+        selected
+            .filter(|id| *id == first || ids.any(|other| other == *id))
+            .or(Some(first))
+    }
+
+    /// Select an item present in the current data.
+    pub async fn set_checked(&self, click: &ClickContext, payload: &str) -> Option<ButtonAction> {
+        let ctx = click.context.as_ref();
+        let data = click.data.as_ref();
+        let item_ids: Vec<_> = (self.items_getter)(data)
+            .into_iter()
+            .map(|item| (self.id_getter)(&item).to_string())
+            .collect();
+        if !item_ids.iter().any(|id| id == payload) {
+            return None;
+        }
+        debug!(
+            context_id = %ctx.id,
+            widget_id = %self.id,
+            item_id = payload,
+            "Resolved toggle selection callback"
+        );
+        let previous = ctx
+            .widget_value_as::<String>(&self.id.to_string())
+            .filter(|value| item_ids.contains(value))
+            .or_else(|| item_ids.first().cloned())
+            .map(Into::into);
+        Some(
+            state_changed_action(
+                click,
+                self.id.to_string(),
+                previous,
+                payload.into(),
+                self.on_state_changed.as_ref(),
+            )
+            .await,
+        )
     }
 }
 
@@ -185,34 +232,6 @@ where
         if parsed.target_id != self.id.to_string() {
             return None;
         }
-        let payload = parsed.payload?;
-        let item_ids: Vec<_> = (self.items_getter)(data)
-            .into_iter()
-            .map(|item| (self.id_getter)(&item).to_string())
-            .collect();
-        if !item_ids.iter().any(|id| id == payload) {
-            return None;
-        }
-        debug!(
-            context_id = %ctx.id,
-            widget_id = %self.id,
-            item_id = payload,
-            "Resolved toggle selection callback"
-        );
-        let previous = ctx
-            .widget_value_as::<String>(&self.id.to_string())
-            .filter(|value| item_ids.contains(value))
-            .or_else(|| item_ids.first().cloned())
-            .map(Into::into);
-        Some(
-            state_changed_action(
-                click,
-                self.id.to_string(),
-                previous,
-                payload.into(),
-                self.on_state_changed.as_ref(),
-            )
-            .await,
-        )
+        self.set_checked(click, parsed.payload?).await
     }
 }

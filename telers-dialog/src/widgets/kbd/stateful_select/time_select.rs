@@ -185,6 +185,59 @@ where
             .unwrap_or((None, None))
     }
 
+    #[must_use]
+    pub fn value(&self, ctx: &Context) -> Option<Time> {
+        let (hour, minute) = self.read_value(ctx);
+        Time::from_hms(hour?, minute?, 0).ok()
+    }
+
+    /// Set a selectable time or clear both fields. Only the value hook runs.
+    pub async fn set_value(&self, click: &ClickContext, value: Option<Time>) -> ButtonAction {
+        if value.is_some_and(|time| {
+            !usize::from(time.minute()).is_multiple_of(self.minute_precision.max(1))
+                || time.second() != 0
+                || time.nanosecond() != 0
+        }) {
+            return ButtonAction::noop();
+        }
+        let (hour, minute) = value
+            .map(|time| (Some(time.hour()), Some(time.minute())))
+            .unwrap_or_default();
+        if self.read_value(&click.context) == (hour, minute) {
+            return ButtonAction::noop();
+        }
+        self.change_value(click, hour, minute, None).await
+    }
+
+    async fn change_value(
+        &self,
+        click: &ClickContext,
+        hour: Option<u8>,
+        minute: Option<u8>,
+        click_action: Option<ButtonAction>,
+    ) -> ButtonAction {
+        let update_action = ButtonAction::set_widget_value(self.widget_id(), json!([hour, minute]));
+        let changed_action = match &self.on_value_changed {
+            Some(handler) => {
+                let value = hour
+                    .zip(minute)
+                    .and_then(|(hour, minute)| Time::from_hms(hour, minute, 0).ok());
+                let updated_click =
+                    with_widget_value(click, self.widget_id(), json!([hour, minute]));
+                Some(handler(updated_click, value).await)
+            }
+            None => None,
+        };
+        if click_action.is_none() && changed_action.is_none() {
+            return update_action;
+        }
+        ButtonAction::chain(
+            std::iter::once(update_action)
+                .chain(click_action)
+                .chain(changed_action),
+        )
+    }
+
     fn rows(start: u8, stop: u8, interval: usize, width: usize) -> Vec<Vec<u8>> {
         let interval = interval.max(1);
         let width = width.max(1);
@@ -353,26 +406,7 @@ where
             );
         }
 
-        let update_action = ButtonAction::set_widget_value(self.widget_id(), json!([hour, minute]));
-        let changed_action = match &self.on_value_changed {
-            Some(handler) => {
-                let value = hour
-                    .zip(minute)
-                    .and_then(|(hour, minute)| Time::from_hms(hour, minute, 0).ok());
-                let updated_click =
-                    with_widget_value(click, self.widget_id(), json!([hour, minute]));
-                Some(handler(updated_click, value).await)
-            }
-            None => None,
-        };
-        if click_action.is_none() && changed_action.is_none() {
-            return Some(update_action);
-        }
-        Some(ButtonAction::chain(
-            std::iter::once(update_action)
-                .chain(click_action)
-                .chain(changed_action),
-        ))
+        Some(self.change_value(click, hour, minute, click_action).await)
     }
 }
 
