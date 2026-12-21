@@ -3117,7 +3117,7 @@ checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
 
 [[package]]
 name = "telers"
-version = "1.0.0-beta.12"
+version = "1.0.0-beta.13"
 dependencies = [
  "anyhow",
  "axum",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "telers-methods"
-version = "10.5.0"
+version = "10.5.1"
 dependencies = [
  "anyhow",
  "deser",
@@ -3223,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "telers-types"
-version = "10.5.0"
+version = "10.5.1"
 dependencies = [
  "bytes",
  "deser",
