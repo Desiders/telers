@@ -2,7 +2,7 @@
 
 use crate::generator::{helpers::camel_to_snake, serialization::configure_serialization};
 use anyhow::Context;
-use semver::{Op, Version, VersionReq};
+use semver::Version;
 use std::{fmt::Display, fs, path::Path};
 use toml_edit::{DocumentMut, Item, Value};
 
@@ -48,19 +48,7 @@ pub fn update_manifest_versions(
             .and_then(|dependency| dependency.get_mut("version"))
             .and_then(Item::as_value_mut)
         {
-            let requirement = value
-                .as_str()
-                .context("expected a string dependency version")?
-                .parse::<VersionReq>()?;
-            // Keep a minimum for this API series when it allows the generated bindings.
-            if !matches!(
-                requirement.comparators.as_slice(),
-                [comparator] if comparator.op == Op::Caret
-                    && comparator.major == api_version.major
-                    && comparator.minor.is_none_or(|minor| minor <= api_version.minor)
-            ) {
-                set_version(value, api_version.major.to_string());
-            }
+            set_version(value, api_version.major.to_string());
         }
     }
 

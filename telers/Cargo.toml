@@ -86,7 +86,7 @@ subtle = { version = "2.6", default-features = false, features = ["std"], option
 takecell = { version = "=0.1.1", default-features = false }
 telers-macros = { path = "../telers-macros", version = "1.0.0-beta.3", features = ["default"] }
 telers-methods = { path = "../telers-methods", version = "10", default-features = false }
-telers-types = { path = "../telers-types", version = "10.5.1", default-features = false }
+telers-types = { path = "../telers-types", version = "10", default-features = false }
 thiserror = { version = "2.0", default-features = false, features = ["std"] }
 tokio = { version = "1.36", default-features = false, features = ["sync", "macros", "fs", "io-util", "time"] }
 tokio-util = { version = "0.7", default-features = false, features = ["codec"] }
