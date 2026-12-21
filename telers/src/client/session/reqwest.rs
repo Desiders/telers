@@ -310,7 +310,15 @@ impl Session for Reqwest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::methods::SendPhoto;
+    use crate::{
+        methods::{EditMessageText, SendPhoto, SendRichMessage},
+        types::{
+            InputMediaAnimation, InputMediaAudio, InputMediaDocument, InputMediaPhoto,
+            InputMediaVideo, InputMediaVoiceNote, InputRichBlockAnimation, InputRichBlockAudio,
+            InputRichBlockDocument, InputRichBlockPhoto, InputRichBlockVideo,
+            InputRichBlockVoiceNote, InputRichMessage,
+        },
+    };
 
     /// The API url embeds the token, so every request error must lose its url
     /// before it reaches the logs or the caller.
@@ -361,6 +369,84 @@ mod tests {
             )));
             assert!(body.contains("filename=\"photo.jpg\""));
             assert!(body.contains("\r\n\r\nphoto bytes\r\n"));
+        }
+    }
+
+    #[tokio::test]
+    async fn rich_message_multipart_includes_nested_media_types() {
+        let photo = InputFile::buffered_with_name(&b"chart bytes"[..], "chart.png");
+        let reference = photo.str_to_file().to_owned();
+        let attachment_name = reference.strip_prefix("attach://").unwrap();
+        let rich_message = InputRichMessage::new()
+            .block(InputRichBlockPhoto::new(InputMediaPhoto::new(photo)))
+            .block(InputRichBlockAnimation::new(InputMediaAnimation::new(
+                InputFile::id("animation-id"),
+            )))
+            .block(InputRichBlockAudio::new(InputMediaAudio::new(
+                InputFile::id("audio-id"),
+            )))
+            .block(InputRichBlockDocument::new(InputMediaDocument::new(
+                InputFile::id("document-id"),
+            )))
+            .block(InputRichBlockVideo::new(
+                InputMediaVideo::new(InputFile::id("video-id")).width(320_i64),
+            ))
+            .block(InputRichBlockVoiceNote::new(InputMediaVoiceNote::new(
+                InputFile::id("voice-note-id"),
+            )));
+        let client = Reqwest::default();
+        let bot = Bot::with_client("123:token", client.clone());
+        let send = SendRichMessage::new(rich_message.clone())
+            .chat_id(123_i64)
+            .build_request(&bot);
+        let edit = EditMessageText::new()
+            .chat_id(123_i64)
+            .message_id(1_i64)
+            .rich_message(rich_message)
+            .build_request(&bot);
+
+        for (method, form) in [
+            (
+                send.method_name,
+                client.build_form_data(send.data, send.files).await.unwrap(),
+            ),
+            (
+                edit.method_name,
+                client.build_form_data(edit.data, edit.files).await.unwrap(),
+            ),
+        ] {
+            let boundary = format!("--{}", form.boundary());
+            let chunks: Vec<_> = form.into_stream().try_collect().await.unwrap();
+            let body = String::from_utf8(chunks.into_iter().flatten().collect()).unwrap();
+            let mut parts = body
+                .split(&boundary)
+                .filter_map(|part| part.split_once("\r\n\r\n"));
+            let (_, rich_message) = parts
+                .clone()
+                .find(|(headers, _)| headers.contains("name=\"rich_message\""))
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_str(rich_message).unwrap();
+            assert_eq!(
+                value["blocks"],
+                serde_json::json!([
+                    {"type": "photo", "photo": {"type": "photo", "media": reference}},
+                    {"type": "animation", "animation": {"type": "animation", "media": "animation-id"}},
+                    {"type": "audio", "audio": {"type": "audio", "media": "audio-id"}},
+                    {"type": "document", "document": {"type": "document", "media": "document-id"}},
+                    {"type": "video", "video": {"type": "video", "media": "video-id", "width": 320}},
+                    {"type": "voice_note", "voice_note": {"type": "voice_note", "media": "voice-note-id"}},
+                ]),
+                "{method}"
+            );
+            let upload_name = format!("name=\"{attachment_name}\"");
+            assert!(
+                parts.any(|(headers, bytes)| {
+                    headers.contains(&upload_name)
+                        && headers.contains("filename=\"chart.png\"")
+                        && bytes == "chart bytes\r\n"
+                }),
+                "{method} attachment {reference}"
+            );
         }
     }
 }

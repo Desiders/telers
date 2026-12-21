@@ -6,6 +6,14 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockDocument {
     /// The document. Caption is ignored.
+    #[cfg_attr(
+        not(feature = "deser"),
+        serde(serialize_with = "crate::serialization::rich_block_media::WithMediaType::serialize")
+    )]
+    #[cfg_attr(
+        feature = "deser",
+        deser(serialize_as = crate::serialization::rich_block_media::WithMediaType)
+    )]
     pub document: crate::types::InputMediaDocument,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]
