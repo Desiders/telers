@@ -8,8 +8,8 @@ use crate::{
             link_prefixed_type_mentions, link_subtype_mentions, normalize_doc_line_prefix,
         },
         helpers::{
-            camel_to_snake, format_attr_description, format_description,
-            get_singular_and_plural_forms, sanitize_field_name,
+            format_attr_description, format_description, get_singular_and_plural_forms,
+            sanitize_field_name,
         },
         type_utils::{HelperFieldSource, build_fields_subtypes_map, collect_common_fields},
     },
@@ -121,7 +121,7 @@ impl ToTokens for NormalizedSubtypeVariant {
 fn tokenize_field(
     field: &NormalizedField,
     ctx: &TypeDocContext<'_>,
-    is_rich_block: bool,
+    media_attributes: Option<TokenStream>,
 ) -> TokenStream {
     let name = sanitize_field_name(&field.name);
     let doc = format_field_doc(&field.description, &field.r#type, ctx);
@@ -133,27 +133,8 @@ fn tokenize_field(
     };
 
     if field.required {
-        // Telegram requires a nested discriminator even for a concrete media field.
-        let media_adapter = match raw_ty {
-            TypeKindInField::Telegram(media_type) if is_rich_block => media_type
-                .strip_prefix("InputMedia")
-                .filter(|kind| !kind.is_empty())
-                .map(|kind| {
-                    let module = format_ident!("{}", camel_to_snake(kind));
-                    let serde_adapter = format!("crate::serialization::rich_block_media::{module}");
-                    let adapter = quote! { crate::serialization::rich_block_media::#module };
-                    quote! {
-                        #[cfg_attr(not(feature = "deser"), serde(with = #serde_adapter))]
-                        #[cfg_attr(feature = "deser", deser(
-                            serialize_as = #adapter::SerializeMedia,
-                            deserialize_as = #adapter::DeserializeMedia
-                        ))]
-                    }
-                }),
-            _ => None,
-        };
         let default = field.force_default.then(|| quote! { #[serde(default)] });
-        quote! { #[doc = #doc] #media_adapter #default pub #name: #ty, }
+        quote! { #[doc = #doc] #media_attributes #default pub #name: #ty, }
     } else {
         quote! {
             #[doc = #doc]
@@ -163,7 +144,49 @@ fn tokenize_field(
     }
 }
 
-fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_>) -> TokenStream {
+fn tokenize_rich_block_media(
+    field: &NormalizedField,
+    schema: &NormalizedSchema,
+) -> Option<(TokenStream, TokenStream)> {
+    let TypeKindInField::Telegram(media_type) = &field.r#type else {
+        return None;
+    };
+    if !field.required
+        || media_type
+            .strip_prefix("InputMedia")
+            .is_none_or(str::is_empty)
+    {
+        return None;
+    }
+
+    // The rich block has its own tag. Read the nested tag from the concrete media type.
+    let tag = schema.types[media_type]
+        .fields
+        .iter()
+        .find(|field| field.name == "type")
+        .and_then(NormalizedField::get_tagged_value)
+        .unwrap_or_else(|| panic!("Cannot extract the type tag for {media_type}"));
+    let media = format_ident!("{media_type}");
+    let module = sanitize_field_name(&field.name);
+    let serde_module = module.to_string();
+    let adapter = quote! {
+        crate::serialization::rich_block_media::tagged_media!(#module, #media, #tag);
+    };
+    let attributes = quote! {
+        #[cfg_attr(not(feature = "deser"), serde(with = #serde_module))]
+        #[cfg_attr(feature = "deser", deser(
+            serialize_as = #module::SerializeMedia,
+            deserialize_as = #module::DeserializeMedia
+        ))]
+    };
+    Some((adapter, attributes))
+}
+
+fn tokenize_type_definition(
+    type_quote: &NormalizedType,
+    schema: &NormalizedSchema,
+    ctx: &TypeDocContext<'_>,
+) -> TokenStream {
     // `InaccessibleMessage` is exactly its documented fields and is tried first in the
     // untagged `MaybeInaccessibleMessage`; without `deny_unknown_fields` it swallows
     // every accessible message (their extra fields are silently ignored).
@@ -196,11 +219,19 @@ fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_
             .subtype_of
             .iter()
             .any(|parent| parent == "InputRichBlock");
-        let fields = type_quote
+        let (fields, media_adapters): (Vec<_>, Vec<_>) = type_quote
             .fields
             .iter()
             .filter(|f| !f.is_tagged(tag_field, parent_tag_field))
-            .map(|f| tokenize_field(f, ctx, is_rich_block));
+            .map(|field| {
+                let (adapter, attributes) = if is_rich_block {
+                    tokenize_rich_block_media(field, schema).unzip()
+                } else {
+                    (None, None)
+                };
+                (tokenize_field(field, ctx, attributes), adapter)
+            })
+            .unzip();
         let extra_field = if type_quote.has_extra_fields {
             quote! {
                 #[serde(flatten)]
@@ -215,6 +246,7 @@ fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_
             quote! {}
         };
         quote! {
+            #( #media_adapters )*
             #( #[doc = #doc_lines] )*
             #( #derive_quotes )*
             #deny_unknown_fields
@@ -1440,7 +1472,7 @@ pub fn tokenize_type(
 
     let type_impls = get_impls_for_types(type_quote, schema);
     let subtype_impls = get_from_impls_for_subtypes(type_quote);
-    let type_definition = tokenize_type_definition(type_quote, &ctx);
+    let type_definition = tokenize_type_definition(type_quote, schema, &ctx);
     let builder_impls = builder_impl_for_type(type_quote, &ctx);
     let helper_impls = get_helper_impls_for_type(type_quote, schema, &ctx);
 
@@ -1516,5 +1548,31 @@ pub fn tokenize_types_mod(type_names: &[&String]) -> TokenStream {
         pub use non_telegram::*;
         #( #mods_quote )*
         #( #uses_quote )*
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::api::Schema;
+
+    #[test]
+    fn rich_block_media_adapter_uses_the_schema_tag() {
+        let mut schema = Schema::parse_from_json(include_str!("../../schemas/api.json")).unwrap();
+        let media = schema.types.get_mut("InputMediaPhoto").unwrap();
+        let tag_field = media
+            .fields
+            .iter_mut()
+            .find(|field| field.name == "type")
+            .unwrap();
+        tag_field.description = "Type of the media, must be StillPhoto".to_owned();
+
+        let schema = schema.normalize();
+        let block = &schema.types["InputRichBlockPhoto"];
+        let tokens = tokenize_type(block, &schema, &HashSet::new(), &HashMap::new());
+        let expected = quote! {
+            crate::serialization::rich_block_media::tagged_media!(photo, InputMediaPhoto, "StillPhoto");
+        };
+        assert!(tokens.to_string().contains(&expected.to_string()));
     }
 }

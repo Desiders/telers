@@ -1,3 +1,4 @@
+crate::serialization::rich_block_media::tagged_media!(animation, InputMediaAnimation, "animation");
 /// A block with an animation, corresponding to the HTML tag <`video`>.
 /// # Documentation
 /// <https://core.telegram.org/bots/api#inputrichblockanimation>
@@ -6,15 +7,12 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockAnimation {
     /// The animation. Caption is ignored.
-    #[cfg_attr(
-        not(feature = "deser"),
-        serde(with = "crate::serialization::rich_block_media::animation")
-    )]
+    #[cfg_attr(not(feature = "deser"), serde(with = "animation"))]
     #[cfg_attr(
         feature = "deser",
         deser(
-            serialize_as = crate::serialization::rich_block_media::animation::SerializeMedia,
-            deserialize_as = crate::serialization::rich_block_media::animation::DeserializeMedia
+            serialize_as = animation::SerializeMedia,
+            deserialize_as = animation::DeserializeMedia
         )
     )]
     pub animation: crate::types::InputMediaAnimation,
