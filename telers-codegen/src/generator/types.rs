@@ -11,7 +11,10 @@ use crate::{
             format_attr_description, format_description, get_singular_and_plural_forms,
             sanitize_field_name,
         },
-        type_utils::{HelperFieldSource, build_fields_subtypes_map, collect_common_fields},
+        type_utils::{
+            HelperFieldSource, build_fields_subtypes_map, collect_common_fields,
+            rich_block_media_tag,
+        },
     },
     parser::api::{
         ExtraSubtypeVariant, IntegerKind, NormalizedField, NormalizedSchema,
@@ -118,7 +121,11 @@ impl ToTokens for NormalizedSubtypeVariant {
     }
 }
 
-fn tokenize_field(field: &NormalizedField, ctx: &TypeDocContext<'_>) -> TokenStream {
+fn tokenize_field(
+    field: &NormalizedField,
+    ctx: &TypeDocContext<'_>,
+    media_attributes: Option<TokenStream>,
+) -> TokenStream {
     let name = sanitize_field_name(&field.name);
     let doc = format_field_doc(&field.description, &field.r#type, ctx);
     let raw_ty = &field.r#type;
@@ -129,11 +136,8 @@ fn tokenize_field(field: &NormalizedField, ctx: &TypeDocContext<'_>) -> TokenStr
     };
 
     if field.required {
-        if field.force_default {
-            quote! { #[doc = #doc] #[serde(default)] pub #name: #ty, }
-        } else {
-            quote! { #[doc = #doc] pub #name: #ty, }
-        }
+        let default = field.force_default.then(|| quote! { #[serde(default)] });
+        quote! { #[doc = #doc] #media_attributes #default pub #name: #ty, }
     } else {
         quote! {
             #[doc = #doc]
@@ -143,7 +147,33 @@ fn tokenize_field(field: &NormalizedField, ctx: &TypeDocContext<'_>) -> TokenStr
     }
 }
 
-fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_>) -> TokenStream {
+fn tokenize_rich_block_media(
+    block: &NormalizedType,
+    field: &NormalizedField,
+    schema: &NormalizedSchema,
+) -> Option<(TokenStream, TokenStream)> {
+    let (media_type, tag) = rich_block_media_tag(block, field, schema)?;
+    let media = format_ident!("{media_type}");
+    let module = sanitize_field_name(&field.name);
+    let serde_module = module.to_string();
+    let adapter = quote! {
+        crate::serialization::rich_block_media::tagged_media!(#module, #media, #tag);
+    };
+    let attributes = quote! {
+        #[cfg_attr(not(feature = "deser"), serde(with = #serde_module))]
+        #[cfg_attr(feature = "deser", deser(
+            serialize_as = #module::SerializeMedia,
+            deserialize_as = #module::DeserializeMedia
+        ))]
+    };
+    Some((adapter, attributes))
+}
+
+fn tokenize_type_definition(
+    type_quote: &NormalizedType,
+    schema: &NormalizedSchema,
+    ctx: &TypeDocContext<'_>,
+) -> TokenStream {
     // `InaccessibleMessage` is exactly its documented fields and is tried first in the
     // untagged `MaybeInaccessibleMessage`; without `deny_unknown_fields` it swallows
     // every accessible message (their extra fields are silently ignored).
@@ -172,11 +202,16 @@ fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_
 
     let derive_quotes = get_derives_for_types(type_quote);
     if type_quote.subtypes.is_empty() {
-        let fields = type_quote
+        let (fields, media_adapters): (Vec<_>, Vec<_>) = type_quote
             .fields
             .iter()
             .filter(|f| !f.is_tagged(tag_field, parent_tag_field))
-            .map(|f| tokenize_field(f, ctx));
+            .map(|field| {
+                let (adapter, attributes) =
+                    tokenize_rich_block_media(type_quote, field, schema).unzip();
+                (tokenize_field(field, ctx, attributes), adapter)
+            })
+            .unzip();
         let extra_field = if type_quote.has_extra_fields {
             quote! {
                 #[serde(flatten)]
@@ -191,6 +226,7 @@ fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_
             quote! {}
         };
         quote! {
+            #( #media_adapters )*
             #( #[doc = #doc_lines] )*
             #( #derive_quotes )*
             #deny_unknown_fields
@@ -1416,7 +1452,7 @@ pub fn tokenize_type(
 
     let type_impls = get_impls_for_types(type_quote, schema);
     let subtype_impls = get_from_impls_for_subtypes(type_quote);
-    let type_definition = tokenize_type_definition(type_quote, &ctx);
+    let type_definition = tokenize_type_definition(type_quote, schema, &ctx);
     let builder_impls = builder_impl_for_type(type_quote, &ctx);
     let helper_impls = get_helper_impls_for_type(type_quote, schema, &ctx);
 
@@ -1492,5 +1528,40 @@ pub fn tokenize_types_mod(type_names: &[&String]) -> TokenStream {
         pub use non_telegram::*;
         #( #mods_quote )*
         #( #uses_quote )*
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{generator::tests::tokenize_type_test, parser::api::Schema};
+
+    #[test]
+    fn rich_block_media_adapter_and_fixture_use_the_schema_tag() {
+        let mut schema = Schema::parse_from_json(include_str!("../../schemas/api.json")).unwrap();
+        let media = schema.types.get_mut("InputMediaPhoto").unwrap();
+        let tag_field = media
+            .fields
+            .iter_mut()
+            .find(|field| field.name == "type")
+            .unwrap();
+        tag_field.description = "Type of the media, must be StillPhoto".to_owned();
+
+        let schema = schema.normalize();
+        let block = &schema.types["InputRichBlockPhoto"];
+        let binding = tokenize_type(block, &schema, &HashSet::new(), &HashMap::new()).to_string();
+        let adapter = quote! {
+            crate::serialization::rich_block_media::tagged_media!(photo, InputMediaPhoto, "StillPhoto");
+        };
+        assert!(binding.contains(&adapter.to_string()), "{binding}");
+
+        let fixture = tokenize_type_test(block, &schema).to_string();
+        let expected = quote! {
+            serde_json::json!({
+                "type": "photo",
+                "photo": { "type": "StillPhoto", "media": "" }
+            })
+        };
+        assert!(fixture.contains(&expected.to_string()), "{fixture}");
     }
 }

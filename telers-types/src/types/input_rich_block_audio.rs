@@ -1,3 +1,4 @@
+crate::serialization::rich_block_media::tagged_media!(audio, InputMediaAudio, "audio");
 /// A block with a music file, corresponding to the HTML tag <`audio`>.
 /// # Documentation
 /// <https://core.telegram.org/bots/api#inputrichblockaudio>
@@ -6,6 +7,14 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockAudio {
     /// The audio. Caption is ignored.
+    #[cfg_attr(not(feature = "deser"), serde(with = "audio"))]
+    #[cfg_attr(
+        feature = "deser",
+        deser(
+            serialize_as = audio::SerializeMedia,
+            deserialize_as = audio::DeserializeMedia
+        )
+    )]
     pub audio: crate::types::InputMediaAudio,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]

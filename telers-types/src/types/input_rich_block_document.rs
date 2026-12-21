@@ -1,3 +1,4 @@
+crate::serialization::rich_block_media::tagged_media!(document, InputMediaDocument, "document");
 /// A block with a general file, corresponding to the custom HTML tag `<tg-document>`.
 /// # Documentation
 /// <https://core.telegram.org/bots/api#inputrichblockdocument>
@@ -6,6 +7,14 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockDocument {
     /// The document. Caption is ignored.
+    #[cfg_attr(not(feature = "deser"), serde(with = "document"))]
+    #[cfg_attr(
+        feature = "deser",
+        deser(
+            serialize_as = document::SerializeMedia,
+            deserialize_as = document::DeserializeMedia
+        )
+    )]
     pub document: crate::types::InputMediaDocument,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]

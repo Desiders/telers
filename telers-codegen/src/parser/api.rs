@@ -135,23 +135,26 @@ impl Field {
 
     #[must_use]
     pub fn get_tagged_value(&self) -> Option<String> {
-        static PATTERNS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
-            [
-                Regex::new(r#"always "([^"]+)""#).expect("valid tag value regex"),
-                Regex::new(r"always ([a-z0-9_]+)").expect("valid tag value regex"),
-                Regex::new(r#"must be "([^"]+)""#).expect("valid tag value regex"),
-                Regex::new(r"must be ([a-z0-9_]+)").expect("valid tag value regex"),
-            ]
-        });
-
         if !is_string(self.types.first()?) {
             return None;
         }
-        let desc = self.description.to_lowercase();
-        PATTERNS
-            .iter()
-            .find_map(|re| Some(re.captures(&desc)?.get(1)?.as_str().to_owned()))
+        tagged_value_from_description(&self.description.to_lowercase())
     }
+}
+
+fn tagged_value_from_description(description: &str) -> Option<String> {
+    static PATTERNS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
+        [
+            Regex::new(r#"(?i)always "([^"]+)""#).expect("valid tag value regex"),
+            Regex::new(r"(?i)always ([a-z0-9_]+)").expect("valid tag value regex"),
+            Regex::new(r#"(?i)must be "([^"]+)""#).expect("valid tag value regex"),
+            Regex::new(r"(?i)must be ([a-z0-9_]+)").expect("valid tag value regex"),
+        ]
+    });
+
+    PATTERNS
+        .iter()
+        .find_map(|re| Some(re.captures(description)?.get(1)?.as_str().to_owned()))
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -405,6 +408,13 @@ impl NormalizedField {
         self.r#type == TypeKindInField::String
             && (tag_field == Some(self.name.as_str())
                 || parent_tag_field == Some(self.name.as_str()))
+    }
+
+    pub(crate) fn get_tagged_value(&self) -> Option<String> {
+        if !self.required || self.r#type != TypeKindInField::String {
+            return None;
+        }
+        tagged_value_from_description(&self.description)
     }
 }
 

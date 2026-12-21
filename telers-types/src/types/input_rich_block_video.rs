@@ -1,3 +1,4 @@
+crate::serialization::rich_block_media::tagged_media!(video, InputMediaVideo, "video");
 /// A block with a video, corresponding to the HTML tag <`video`>.
 /// # Documentation
 /// <https://core.telegram.org/bots/api#inputrichblockvideo>
@@ -6,6 +7,14 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockVideo {
     /// The video. Caption is ignored.
+    #[cfg_attr(not(feature = "deser"), serde(with = "video"))]
+    #[cfg_attr(
+        feature = "deser",
+        deser(
+            serialize_as = video::SerializeMedia,
+            deserialize_as = video::DeserializeMedia
+        )
+    )]
     pub video: crate::types::InputMediaVideo,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]

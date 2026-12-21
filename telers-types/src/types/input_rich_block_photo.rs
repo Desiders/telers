@@ -1,3 +1,4 @@
+crate::serialization::rich_block_media::tagged_media!(photo, InputMediaPhoto, "photo");
 /// A block with a photo, corresponding to the HTML tag <`img`>.
 /// # Documentation
 /// <https://core.telegram.org/bots/api#inputrichblockphoto>
@@ -6,6 +7,14 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockPhoto {
     /// The photo. Caption is ignored.
+    #[cfg_attr(not(feature = "deser"), serde(with = "photo"))]
+    #[cfg_attr(
+        feature = "deser",
+        deser(
+            serialize_as = photo::SerializeMedia,
+            deserialize_as = photo::DeserializeMedia
+        )
+    )]
     pub photo: crate::types::InputMediaPhoto,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]

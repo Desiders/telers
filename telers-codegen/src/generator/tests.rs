@@ -1,7 +1,7 @@
 #![allow(clippy::missing_panics_doc)]
 
 use crate::{
-    generator::helpers::camel_to_snake,
+    generator::{helpers::camel_to_snake, type_utils::rich_block_media_tag},
     parser::api::{
         ExtraSubtypeVariant, IntegerKind, NormalizedSchema, NormalizedType, TypeKindInField,
     },
@@ -253,12 +253,17 @@ fn generate_type_json_value(
             }
 
             let name = LitStr::new(field.name.as_str(), Span::call_site());
+            let media_tag =
+                rich_block_media_tag(ty, field, schema).map(|(_, field_value)| TagField {
+                    field_name: "type".to_owned(),
+                    field_value,
+                });
             generate_field_json_value(
                 &field.r#type,
                 schema,
                 visiting,
                 field.description.as_str(),
-                None,
+                media_tag.as_ref(),
             )
             .map(|value| quote! { #name: #value })
         })
