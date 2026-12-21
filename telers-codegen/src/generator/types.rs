@@ -8,8 +8,8 @@ use crate::{
             link_prefixed_type_mentions, link_subtype_mentions, normalize_doc_line_prefix,
         },
         helpers::{
-            camel_to_snake, format_attr_description, format_description,
-            get_singular_and_plural_forms, sanitize_field_name,
+            format_attr_description, format_description, get_singular_and_plural_forms,
+            sanitize_field_name,
         },
         type_utils::{HelperFieldSource, build_fields_subtypes_map, collect_common_fields},
     },
@@ -22,8 +22,6 @@ use crate::{
 use proc_macro2::{Ident, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
-const RICH_MESSAGE_MEDIA_CONTENT: &str = "InputRichMessageMediaContent";
 
 struct TypeDocContext<'a> {
     schema_type_names: &'a HashSet<String>,
@@ -120,11 +118,7 @@ impl ToTokens for NormalizedSubtypeVariant {
     }
 }
 
-fn tokenize_field(
-    field: &NormalizedField,
-    ctx: &TypeDocContext<'_>,
-    rich_block_media: Option<&NormalizedType>,
-) -> TokenStream {
+fn tokenize_field(field: &NormalizedField, ctx: &TypeDocContext<'_>) -> TokenStream {
     let name = sanitize_field_name(&field.name);
     let doc = format_field_doc(&field.description, &field.r#type, ctx);
     let raw_ty = &field.r#type;
@@ -133,26 +127,12 @@ fn tokenize_field(
     } else {
         quote! { #raw_ty }
     };
-    // Rich blocks hold concrete media types, so their nested type tag has to be added here.
-    let media_type_attr = matches!(raw_ty, TypeKindInField::Telegram(name)
-        if rich_block_media.is_some_and(|media| media.subtypes.iter().any(|subtype| subtype.ty_name == *name))
-    )
-    .then(|| quote! {
-        #[cfg_attr(
-            not(feature = "deser"),
-            serde(serialize_with = "crate::serialization::rich_block_media::WithMediaType::serialize")
-        )]
-        #[cfg_attr(
-            feature = "deser",
-            deser(serialize_as = crate::serialization::rich_block_media::WithMediaType)
-        )]
-    });
 
     if field.required {
         if field.force_default {
-            quote! { #[doc = #doc] #media_type_attr #[serde(default)] pub #name: #ty, }
+            quote! { #[doc = #doc] #[serde(default)] pub #name: #ty, }
         } else {
-            quote! { #[doc = #doc] #media_type_attr pub #name: #ty, }
+            quote! { #[doc = #doc] pub #name: #ty, }
         }
     } else {
         quote! {
@@ -163,11 +143,7 @@ fn tokenize_field(
     }
 }
 
-fn tokenize_type_definition(
-    type_quote: &NormalizedType,
-    ctx: &TypeDocContext<'_>,
-    schema: &NormalizedSchema,
-) -> TokenStream {
+fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_>) -> TokenStream {
     // `InaccessibleMessage` is exactly its documented fields and is tried first in the
     // untagged `MaybeInaccessibleMessage`; without `deny_unknown_fields` it swallows
     // every accessible message (their extra fields are silently ignored).
@@ -196,17 +172,11 @@ fn tokenize_type_definition(
 
     let derive_quotes = get_derives_for_types(type_quote);
     if type_quote.subtypes.is_empty() {
-        let rich_block_media = schema.types.get(RICH_MESSAGE_MEDIA_CONTENT).filter(|_| {
-            type_quote
-                .subtype_of
-                .iter()
-                .any(|parent| parent == "InputRichBlock")
-        });
         let fields = type_quote
             .fields
             .iter()
             .filter(|f| !f.is_tagged(tag_field, parent_tag_field))
-            .map(|f| tokenize_field(f, ctx, rich_block_media));
+            .map(|f| tokenize_field(f, ctx));
         let extra_field = if type_quote.has_extra_fields {
             quote! {
                 #[serde(flatten)]
@@ -1446,21 +1416,9 @@ pub fn tokenize_type(
 
     let type_impls = get_impls_for_types(type_quote, schema);
     let subtype_impls = get_from_impls_for_subtypes(type_quote);
-    let type_definition = tokenize_type_definition(type_quote, &ctx, schema);
+    let type_definition = tokenize_type_definition(type_quote, &ctx);
     let builder_impls = builder_impl_for_type(type_quote, &ctx);
     let helper_impls = get_helper_impls_for_type(type_quote, schema, &ctx);
-    let rich_block_media_impls = (type_quote.name == RICH_MESSAGE_MEDIA_CONTENT).then(|| {
-        let impls = type_quote.subtypes.iter().map(|subtype| {
-            let media = format_ident!("{}", subtype.ty_name);
-            let tag = camel_to_snake(&subtype.variant);
-            quote! {
-                impl crate::serialization::rich_block_media::RichBlockMedia for crate::types::#media {
-                    const TYPE: &'static str = #tag;
-                }
-            }
-        });
-        quote! { #( #impls )* }
-    });
 
     quote! {
         #( #import_quotes )*
@@ -1469,7 +1427,6 @@ pub fn tokenize_type(
         #helper_impls
         #( #type_impls )*
         #( #subtype_impls )*
-        #rich_block_media_impls
     }
 }
 

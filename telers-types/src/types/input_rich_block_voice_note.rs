@@ -6,15 +6,7 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockVoiceNote {
     /// The voice note. Caption is ignored.
-    #[cfg_attr(
-        not(feature = "deser"),
-        serde(serialize_with = "crate::serialization::rich_block_media::WithMediaType::serialize")
-    )]
-    #[cfg_attr(
-        feature = "deser",
-        deser(serialize_as = crate::serialization::rich_block_media::WithMediaType)
-    )]
-    pub voice_note: crate::types::InputMediaVoiceNote,
+    pub voice_note: crate::types::InputRichMessageMediaContent,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]
     #[cfg_attr(feature = "deser", deser(skip_serializing_if = Option::is_none))]
@@ -29,7 +21,7 @@ impl InputRichBlockVoiceNote {
     /// # Notes
     /// Use builder methods to set optional fields.
     #[must_use]
-    pub fn new<T0: Into<crate::types::InputMediaVoiceNote>>(voice_note: T0) -> Self {
+    pub fn new<T0: Into<crate::types::InputRichMessageMediaContent>>(voice_note: T0) -> Self {
         Self {
             voice_note: voice_note.into(),
             caption: None,
@@ -38,7 +30,10 @@ impl InputRichBlockVoiceNote {
 
     /// The voice note. Caption is ignored.
     #[must_use]
-    pub fn voice_note<T: Into<crate::types::InputMediaVoiceNote>>(mut self, val: T) -> Self {
+    pub fn voice_note<T: Into<crate::types::InputRichMessageMediaContent>>(
+        mut self,
+        val: T,
+    ) -> Self {
         self.voice_note = val.into();
         self
     }

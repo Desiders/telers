@@ -258,7 +258,7 @@ fn generate_type_json_value(
                 schema,
                 visiting,
                 field.description.as_str(),
-                None,
+                field.name.as_str(),
             )
             .map(|value| quote! { #name: #value })
         })
@@ -287,7 +287,7 @@ fn generate_field_json_value(
     schema: &NormalizedSchema,
     visiting: &mut HashSet<String>,
     description: &str,
-    forced_tag: Option<&TagField>,
+    field_name: &str,
 ) -> Option<TokenStream> {
     match kind {
         TypeKindInField::String => {
@@ -305,7 +305,7 @@ fn generate_field_json_value(
         TypeKindInField::InputFile => Some(quote! { "" }),
         TypeKindInField::Array(inner) => {
             let inner_value =
-                generate_field_json_value(inner, schema, visiting, description, None)?;
+                generate_field_json_value(inner, schema, visiting, description, field_name)?;
             Some(quote! { [#inner_value] })
         }
         TypeKindInField::Telegram(name) => {
@@ -315,10 +315,21 @@ fn generate_field_json_value(
             if ty.extra_subtypes.contains(&ExtraSubtypeVariant::PlainText) {
                 return Some(quote! { "test" });
             }
-            Some(generate_type_json_value(ty, schema, visiting, forced_tag))
+            // Use the block's media kind in examples for fields such as `photo` and `video`.
+            let ty = if name == "InputRichMessageMediaContent" {
+                ty.subtypes
+                    .iter()
+                    .find(|subtype| camel_to_snake(&subtype.variant) == field_name)
+                    .and_then(|subtype| schema.types.get(&subtype.ty_name))
+                    .unwrap_or(ty)
+            } else {
+                ty
+            };
+            Some(generate_type_json_value(ty, schema, visiting, None))
         }
         TypeKindInField::Either(left, _right) => {
-            let left_value = generate_field_json_value(left, schema, visiting, description, None)?;
+            let left_value =
+                generate_field_json_value(left, schema, visiting, description, field_name)?;
             Some(quote! { either::Either::Left(#left_value) })
         }
     }

@@ -5,8 +5,6 @@
 //! Custom types use the selected traits; Deser requires `Sync` for serialization
 //! and `Send` for deserialization.
 
-pub(crate) mod rich_block_media;
-
 #[cfg(all(not(feature = "deser"), not(feature = "serde")))]
 compile_error!("enable either the `serde` or `deser` serialization feature");
 

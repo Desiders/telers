@@ -6,15 +6,7 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockVideo {
     /// The video. Caption is ignored.
-    #[cfg_attr(
-        not(feature = "deser"),
-        serde(serialize_with = "crate::serialization::rich_block_media::WithMediaType::serialize")
-    )]
-    #[cfg_attr(
-        feature = "deser",
-        deser(serialize_as = crate::serialization::rich_block_media::WithMediaType)
-    )]
-    pub video: crate::types::InputMediaVideo,
+    pub video: crate::types::InputRichMessageMediaContent,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]
     #[cfg_attr(feature = "deser", deser(skip_serializing_if = Option::is_none))]
@@ -29,7 +21,7 @@ impl InputRichBlockVideo {
     /// # Notes
     /// Use builder methods to set optional fields.
     #[must_use]
-    pub fn new<T0: Into<crate::types::InputMediaVideo>>(video: T0) -> Self {
+    pub fn new<T0: Into<crate::types::InputRichMessageMediaContent>>(video: T0) -> Self {
         Self {
             video: video.into(),
             caption: None,
@@ -38,7 +30,7 @@ impl InputRichBlockVideo {
 
     /// The video. Caption is ignored.
     #[must_use]
-    pub fn video<T: Into<crate::types::InputMediaVideo>>(mut self, val: T) -> Self {
+    pub fn video<T: Into<crate::types::InputRichMessageMediaContent>>(mut self, val: T) -> Self {
         self.video = val.into();
         self
     }

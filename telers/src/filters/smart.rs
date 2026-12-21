@@ -11138,14 +11138,14 @@ impl SmartFilterPath<crate::types::InputRichBlock> {
     /// Path to the optional `animation` field of [`crate::types::InputRichBlock`]
     #[must_use]
     #[inline]
-    pub fn animation(self) -> SmartFilterPath<crate::types::InputMediaAnimation> {
+    pub fn animation(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.and_then(|value| value.animation())
     }
 
     /// Path to the optional `audio` field of [`crate::types::InputRichBlock`]
     #[must_use]
     #[inline]
-    pub fn audio(self) -> SmartFilterPath<crate::types::InputMediaAudio> {
+    pub fn audio(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.and_then(|value| value.audio())
     }
 
@@ -11180,7 +11180,7 @@ impl SmartFilterPath<crate::types::InputRichBlock> {
     /// Path to the optional `document` field of [`crate::types::InputRichBlock`]
     #[must_use]
     #[inline]
-    pub fn document(self) -> SmartFilterPath<crate::types::InputMediaDocument> {
+    pub fn document(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.and_then(|value| value.document())
     }
 
@@ -11222,7 +11222,7 @@ impl SmartFilterPath<crate::types::InputRichBlock> {
     /// Path to the optional `photo` field of [`crate::types::InputRichBlock`]
     #[must_use]
     #[inline]
-    pub fn photo(self) -> SmartFilterPath<crate::types::InputMediaPhoto> {
+    pub fn photo(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.and_then(|value| value.photo())
     }
 
@@ -11243,14 +11243,14 @@ impl SmartFilterPath<crate::types::InputRichBlock> {
     /// Path to the optional `video` field of [`crate::types::InputRichBlock`]
     #[must_use]
     #[inline]
-    pub fn video(self) -> SmartFilterPath<crate::types::InputMediaVideo> {
+    pub fn video(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.and_then(|value| value.video())
     }
 
     /// Path to the optional `voice_note` field of [`crate::types::InputRichBlock`]
     #[must_use]
     #[inline]
-    pub fn voice_note(self) -> SmartFilterPath<crate::types::InputMediaVoiceNote> {
+    pub fn voice_note(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.and_then(|value| value.voice_note())
     }
 }
@@ -11266,7 +11266,7 @@ impl SmartFilterPath<crate::types::InputRichBlockAnimation> {
     /// Path to the `animation` field of [`crate::types::InputRichBlockAnimation`]
     #[must_use]
     #[inline]
-    pub fn animation(self) -> SmartFilterPath<crate::types::InputMediaAnimation> {
+    pub fn animation(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.map(|value| &value.animation)
     }
 
@@ -11281,7 +11281,7 @@ impl SmartFilterPath<crate::types::InputRichBlockAudio> {
     /// Path to the `audio` field of [`crate::types::InputRichBlockAudio`]
     #[must_use]
     #[inline]
-    pub fn audio(self) -> SmartFilterPath<crate::types::InputMediaAudio> {
+    pub fn audio(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.map(|value| &value.audio)
     }
 
@@ -11364,7 +11364,7 @@ impl SmartFilterPath<crate::types::InputRichBlockDocument> {
     /// Path to the `document` field of [`crate::types::InputRichBlockDocument`]
     #[must_use]
     #[inline]
-    pub fn document(self) -> SmartFilterPath<crate::types::InputMediaDocument> {
+    pub fn document(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.map(|value| &value.document)
     }
 
@@ -11498,7 +11498,7 @@ impl SmartFilterPath<crate::types::InputRichBlockPhoto> {
     /// Path to the `photo` field of [`crate::types::InputRichBlockPhoto`]
     #[must_use]
     #[inline]
-    pub fn photo(self) -> SmartFilterPath<crate::types::InputMediaPhoto> {
+    pub fn photo(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.map(|value| &value.photo)
     }
 
@@ -11617,7 +11617,7 @@ impl SmartFilterPath<crate::types::InputRichBlockVideo> {
     /// Path to the `video` field of [`crate::types::InputRichBlockVideo`]
     #[must_use]
     #[inline]
-    pub fn video(self) -> SmartFilterPath<crate::types::InputMediaVideo> {
+    pub fn video(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.map(|value| &value.video)
     }
 
@@ -11632,7 +11632,7 @@ impl SmartFilterPath<crate::types::InputRichBlockVoiceNote> {
     /// Path to the `voice_note` field of [`crate::types::InputRichBlockVoiceNote`]
     #[must_use]
     #[inline]
-    pub fn voice_note(self) -> SmartFilterPath<crate::types::InputMediaVoiceNote> {
+    pub fn voice_note(self) -> SmartFilterPath<crate::types::InputRichMessageMediaContent> {
         self.map(|value| &value.voice_note)
     }
 

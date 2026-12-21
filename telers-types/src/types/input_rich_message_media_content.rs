@@ -363,21 +363,3 @@ impl TryFrom<InputRichMessageMediaContent> for crate::types::InputMediaVoiceNote
         }
     }
 }
-impl crate::serialization::rich_block_media::RichBlockMedia for crate::types::InputMediaAnimation {
-    const TYPE: &'static str = "animation";
-}
-impl crate::serialization::rich_block_media::RichBlockMedia for crate::types::InputMediaAudio {
-    const TYPE: &'static str = "audio";
-}
-impl crate::serialization::rich_block_media::RichBlockMedia for crate::types::InputMediaDocument {
-    const TYPE: &'static str = "document";
-}
-impl crate::serialization::rich_block_media::RichBlockMedia for crate::types::InputMediaPhoto {
-    const TYPE: &'static str = "photo";
-}
-impl crate::serialization::rich_block_media::RichBlockMedia for crate::types::InputMediaVideo {
-    const TYPE: &'static str = "video";
-}
-impl crate::serialization::rich_block_media::RichBlockMedia for crate::types::InputMediaVoiceNote {
-    const TYPE: &'static str = "voice_note";
-}

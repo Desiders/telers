@@ -987,6 +987,7 @@ impl NormalizedSchema {
     /// which is a distinct set from [`InputMedia`] (it drops `LivePhoto` and adds `InputMediaVoiceNote`),
     /// so it can't reuse that type.
     /// Like [`InputMedia`] the variants share a `type` discriminator, so the enum is tagged by it.
+    /// Media fields in rich blocks also use this enum to serialize their nested discriminator.
     ///
     /// Keep the variant list in sync with [`multi_type_is_input_rich_message_media`],
     /// which decides that a field's raw union maps to this enum.
@@ -1037,6 +1038,20 @@ impl NormalizedSchema {
                     tag_field: "type".to_owned(),
                     parent_tag_field: None,
                 });
+            }
+        }
+
+        for block in self.types.values_mut().filter(|ty| {
+            ty.subtype_of
+                .iter()
+                .any(|parent| parent == "InputRichBlock")
+        }) {
+            for field in &mut block.fields {
+                if let TypeKindInField::Telegram(name) = &field.r#type
+                    && subtypes.iter().any(|(_, subtype)| subtype == name)
+                {
+                    field.r#type = TypeKindInField::Telegram(media.name.clone());
+                }
             }
         }
 

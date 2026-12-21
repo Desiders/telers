@@ -72,7 +72,7 @@ impl InputRichBlock {
     ///
     /// The animation. Caption is ignored.
     #[must_use]
-    pub fn animation(&self) -> Option<&crate::types::InputMediaAnimation> {
+    pub fn animation(&self) -> Option<&crate::types::InputRichMessageMediaContent> {
         match self {
             Self::Animation(val) => Some(&val.animation),
             _ => None,
@@ -83,7 +83,7 @@ impl InputRichBlock {
     ///
     /// The audio. Caption is ignored.
     #[must_use]
-    pub fn audio(&self) -> Option<&crate::types::InputMediaAudio> {
+    pub fn audio(&self) -> Option<&crate::types::InputRichMessageMediaContent> {
         match self {
             Self::Audio(val) => Some(&val.audio),
             _ => None,
@@ -147,7 +147,7 @@ impl InputRichBlock {
     ///
     /// The document. Caption is ignored.
     #[must_use]
-    pub fn document(&self) -> Option<&crate::types::InputMediaDocument> {
+    pub fn document(&self) -> Option<&crate::types::InputRichMessageMediaContent> {
         match self {
             Self::Document(val) => Some(&val.document),
             _ => None,
@@ -268,7 +268,7 @@ impl InputRichBlock {
     ///
     /// The photo. Caption is ignored.
     #[must_use]
-    pub fn photo(&self) -> Option<&crate::types::InputMediaPhoto> {
+    pub fn photo(&self) -> Option<&crate::types::InputRichMessageMediaContent> {
         match self {
             Self::Photo(val) => Some(&val.photo),
             _ => None,
@@ -319,7 +319,7 @@ impl InputRichBlock {
     ///
     /// The video. Caption is ignored.
     #[must_use]
-    pub fn video(&self) -> Option<&crate::types::InputMediaVideo> {
+    pub fn video(&self) -> Option<&crate::types::InputRichMessageMediaContent> {
         match self {
             Self::Video(val) => Some(&val.video),
             _ => None,
@@ -330,7 +330,7 @@ impl InputRichBlock {
     ///
     /// The voice note. Caption is ignored.
     #[must_use]
-    pub fn voice_note(&self) -> Option<&crate::types::InputMediaVoiceNote> {
+    pub fn voice_note(&self) -> Option<&crate::types::InputRichMessageMediaContent> {
         match self {
             Self::VoiceNote(val) => Some(&val.voice_note),
             _ => None,
@@ -365,27 +365,27 @@ impl InputRichBlock {
         match self {
             Self::Animation(val) => {
                 let inner = &val.animation;
-                inner.caption_entities.as_deref()
+                crate::types::InputRichMessageMediaContent::caption_entities(inner)
             }
             Self::Audio(val) => {
                 let inner = &val.audio;
-                inner.caption_entities.as_deref()
+                crate::types::InputRichMessageMediaContent::caption_entities(inner)
             }
             Self::Document(val) => {
                 let inner = &val.document;
-                inner.caption_entities.as_deref()
+                crate::types::InputRichMessageMediaContent::caption_entities(inner)
             }
             Self::Photo(val) => {
                 let inner = &val.photo;
-                inner.caption_entities.as_deref()
+                crate::types::InputRichMessageMediaContent::caption_entities(inner)
             }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.caption_entities.as_deref()
+                crate::types::InputRichMessageMediaContent::caption_entities(inner)
             }
             Self::VoiceNote(val) => {
                 let inner = &val.voice_note;
-                inner.caption_entities.as_deref()
+                crate::types::InputRichMessageMediaContent::caption_entities(inner)
             }
             _ => None,
         }
@@ -395,9 +395,29 @@ impl InputRichBlock {
     #[must_use]
     pub fn cover(&self) -> Option<&crate::types::InputFile> {
         match self {
+            Self::Animation(val) => {
+                let inner = &val.animation;
+                crate::types::InputRichMessageMediaContent::cover(inner)
+            }
+            Self::Audio(val) => {
+                let inner = &val.audio;
+                crate::types::InputRichMessageMediaContent::cover(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::cover(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::cover(inner)
+            }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.cover.as_ref()
+                crate::types::InputRichMessageMediaContent::cover(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::cover(inner)
             }
             _ => None,
         }
@@ -407,9 +427,29 @@ impl InputRichBlock {
     #[must_use]
     pub fn disable_content_type_detection(&self) -> Option<bool> {
         match self {
+            Self::Animation(val) => {
+                let inner = &val.animation;
+                crate::types::InputRichMessageMediaContent::disable_content_type_detection(inner)
+            }
+            Self::Audio(val) => {
+                let inner = &val.audio;
+                crate::types::InputRichMessageMediaContent::disable_content_type_detection(inner)
+            }
             Self::Document(val) => {
                 let inner = &val.document;
-                inner.disable_content_type_detection
+                crate::types::InputRichMessageMediaContent::disable_content_type_detection(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::disable_content_type_detection(inner)
+            }
+            Self::Video(val) => {
+                let inner = &val.video;
+                crate::types::InputRichMessageMediaContent::disable_content_type_detection(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::disable_content_type_detection(inner)
             }
             _ => None,
         }
@@ -421,19 +461,27 @@ impl InputRichBlock {
         match self {
             Self::Animation(val) => {
                 let inner = &val.animation;
-                inner.duration
+                crate::types::InputRichMessageMediaContent::duration(inner)
             }
             Self::Audio(val) => {
                 let inner = &val.audio;
-                inner.duration
+                crate::types::InputRichMessageMediaContent::duration(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::duration(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::duration(inner)
             }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.duration
+                crate::types::InputRichMessageMediaContent::duration(inner)
             }
             Self::VoiceNote(val) => {
                 let inner = &val.voice_note;
-                inner.duration
+                crate::types::InputRichMessageMediaContent::duration(inner)
             }
             _ => None,
         }
@@ -445,15 +493,27 @@ impl InputRichBlock {
         match self {
             Self::Animation(val) => {
                 let inner = &val.animation;
-                inner.has_spoiler
+                crate::types::InputRichMessageMediaContent::has_spoiler(inner)
+            }
+            Self::Audio(val) => {
+                let inner = &val.audio;
+                crate::types::InputRichMessageMediaContent::has_spoiler(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::has_spoiler(inner)
             }
             Self::Photo(val) => {
                 let inner = &val.photo;
-                inner.has_spoiler
+                crate::types::InputRichMessageMediaContent::has_spoiler(inner)
             }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.has_spoiler
+                crate::types::InputRichMessageMediaContent::has_spoiler(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::has_spoiler(inner)
             }
             _ => None,
         }
@@ -525,27 +585,27 @@ impl InputRichBlock {
         match self {
             Self::Animation(val) => {
                 let inner = &val.animation;
-                Some(&inner.media)
+                Some(crate::types::InputRichMessageMediaContent::media(inner))
             }
             Self::Audio(val) => {
                 let inner = &val.audio;
-                Some(&inner.media)
+                Some(crate::types::InputRichMessageMediaContent::media(inner))
             }
             Self::Document(val) => {
                 let inner = &val.document;
-                Some(&inner.media)
+                Some(crate::types::InputRichMessageMediaContent::media(inner))
             }
             Self::Photo(val) => {
                 let inner = &val.photo;
-                Some(&inner.media)
+                Some(crate::types::InputRichMessageMediaContent::media(inner))
             }
             Self::Video(val) => {
                 let inner = &val.video;
-                Some(&inner.media)
+                Some(crate::types::InputRichMessageMediaContent::media(inner))
             }
             Self::VoiceNote(val) => {
                 let inner = &val.voice_note;
-                Some(&inner.media)
+                Some(crate::types::InputRichMessageMediaContent::media(inner))
             }
             _ => None,
         }
@@ -557,27 +617,27 @@ impl InputRichBlock {
         match self {
             Self::Animation(val) => {
                 let inner = &val.animation;
-                inner.parse_mode.as_deref()
+                crate::types::InputRichMessageMediaContent::parse_mode(inner)
             }
             Self::Audio(val) => {
                 let inner = &val.audio;
-                inner.parse_mode.as_deref()
+                crate::types::InputRichMessageMediaContent::parse_mode(inner)
             }
             Self::Document(val) => {
                 let inner = &val.document;
-                inner.parse_mode.as_deref()
+                crate::types::InputRichMessageMediaContent::parse_mode(inner)
             }
             Self::Photo(val) => {
                 let inner = &val.photo;
-                inner.parse_mode.as_deref()
+                crate::types::InputRichMessageMediaContent::parse_mode(inner)
             }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.parse_mode.as_deref()
+                crate::types::InputRichMessageMediaContent::parse_mode(inner)
             }
             Self::VoiceNote(val) => {
                 let inner = &val.voice_note;
-                inner.parse_mode.as_deref()
+                crate::types::InputRichMessageMediaContent::parse_mode(inner)
             }
             _ => None,
         }
@@ -587,9 +647,29 @@ impl InputRichBlock {
     #[must_use]
     pub fn performer(&self) -> Option<&str> {
         match self {
+            Self::Animation(val) => {
+                let inner = &val.animation;
+                crate::types::InputRichMessageMediaContent::performer(inner)
+            }
             Self::Audio(val) => {
                 let inner = &val.audio;
-                inner.performer.as_deref()
+                crate::types::InputRichMessageMediaContent::performer(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::performer(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::performer(inner)
+            }
+            Self::Video(val) => {
+                let inner = &val.video;
+                crate::types::InputRichMessageMediaContent::performer(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::performer(inner)
             }
             _ => None,
         }
@@ -613,15 +693,27 @@ impl InputRichBlock {
         match self {
             Self::Animation(val) => {
                 let inner = &val.animation;
-                inner.show_caption_above_media
+                crate::types::InputRichMessageMediaContent::show_caption_above_media(inner)
+            }
+            Self::Audio(val) => {
+                let inner = &val.audio;
+                crate::types::InputRichMessageMediaContent::show_caption_above_media(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::show_caption_above_media(inner)
             }
             Self::Photo(val) => {
                 let inner = &val.photo;
-                inner.show_caption_above_media
+                crate::types::InputRichMessageMediaContent::show_caption_above_media(inner)
             }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.show_caption_above_media
+                crate::types::InputRichMessageMediaContent::show_caption_above_media(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::show_caption_above_media(inner)
             }
             _ => None,
         }
@@ -631,9 +723,29 @@ impl InputRichBlock {
     #[must_use]
     pub fn start_timestamp(&self) -> Option<i64> {
         match self {
+            Self::Animation(val) => {
+                let inner = &val.animation;
+                crate::types::InputRichMessageMediaContent::start_timestamp(inner)
+            }
+            Self::Audio(val) => {
+                let inner = &val.audio;
+                crate::types::InputRichMessageMediaContent::start_timestamp(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::start_timestamp(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::start_timestamp(inner)
+            }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.start_timestamp
+                crate::types::InputRichMessageMediaContent::start_timestamp(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::start_timestamp(inner)
             }
             _ => None,
         }
@@ -643,9 +755,29 @@ impl InputRichBlock {
     #[must_use]
     pub fn supports_streaming(&self) -> Option<bool> {
         match self {
+            Self::Animation(val) => {
+                let inner = &val.animation;
+                crate::types::InputRichMessageMediaContent::supports_streaming(inner)
+            }
+            Self::Audio(val) => {
+                let inner = &val.audio;
+                crate::types::InputRichMessageMediaContent::supports_streaming(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::supports_streaming(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::supports_streaming(inner)
+            }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.supports_streaming
+                crate::types::InputRichMessageMediaContent::supports_streaming(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::supports_streaming(inner)
             }
             _ => None,
         }
@@ -657,19 +789,27 @@ impl InputRichBlock {
         match self {
             Self::Animation(val) => {
                 let inner = &val.animation;
-                inner.thumbnail.as_ref()
+                crate::types::InputRichMessageMediaContent::thumbnail(inner)
             }
             Self::Audio(val) => {
                 let inner = &val.audio;
-                inner.thumbnail.as_ref()
+                crate::types::InputRichMessageMediaContent::thumbnail(inner)
             }
             Self::Document(val) => {
                 let inner = &val.document;
-                inner.thumbnail.as_ref()
+                crate::types::InputRichMessageMediaContent::thumbnail(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::thumbnail(inner)
             }
             Self::Video(val) => {
                 let inner = &val.video;
-                inner.thumbnail.as_ref()
+                crate::types::InputRichMessageMediaContent::thumbnail(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::thumbnail(inner)
             }
             _ => None,
         }
@@ -679,9 +819,29 @@ impl InputRichBlock {
     #[must_use]
     pub fn title(&self) -> Option<&str> {
         match self {
+            Self::Animation(val) => {
+                let inner = &val.animation;
+                crate::types::InputRichMessageMediaContent::title(inner)
+            }
             Self::Audio(val) => {
                 let inner = &val.audio;
-                inner.title.as_deref()
+                crate::types::InputRichMessageMediaContent::title(inner)
+            }
+            Self::Document(val) => {
+                let inner = &val.document;
+                crate::types::InputRichMessageMediaContent::title(inner)
+            }
+            Self::Photo(val) => {
+                let inner = &val.photo;
+                crate::types::InputRichMessageMediaContent::title(inner)
+            }
+            Self::Video(val) => {
+                let inner = &val.video;
+                crate::types::InputRichMessageMediaContent::title(inner)
+            }
+            Self::VoiceNote(val) => {
+                let inner = &val.voice_note;
+                crate::types::InputRichMessageMediaContent::title(inner)
             }
             _ => None,
         }
