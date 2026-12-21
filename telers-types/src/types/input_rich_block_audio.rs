@@ -6,7 +6,18 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockAudio {
     /// The audio. Caption is ignored.
-    pub audio: crate::types::InputRichMessageMediaContent,
+    #[cfg_attr(
+        not(feature = "deser"),
+        serde(with = "crate::serialization::rich_block_media::audio")
+    )]
+    #[cfg_attr(
+        feature = "deser",
+        deser(
+            serialize_as = crate::serialization::rich_block_media::audio::SerializeMedia,
+            deserialize_as = crate::serialization::rich_block_media::audio::DeserializeMedia
+        )
+    )]
+    pub audio: crate::types::InputMediaAudio,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]
     #[cfg_attr(feature = "deser", deser(skip_serializing_if = Option::is_none))]
@@ -21,7 +32,7 @@ impl InputRichBlockAudio {
     /// # Notes
     /// Use builder methods to set optional fields.
     #[must_use]
-    pub fn new<T0: Into<crate::types::InputRichMessageMediaContent>>(audio: T0) -> Self {
+    pub fn new<T0: Into<crate::types::InputMediaAudio>>(audio: T0) -> Self {
         Self {
             audio: audio.into(),
             caption: None,
@@ -30,7 +41,7 @@ impl InputRichBlockAudio {
 
     /// The audio. Caption is ignored.
     #[must_use]
-    pub fn audio<T: Into<crate::types::InputRichMessageMediaContent>>(mut self, val: T) -> Self {
+    pub fn audio<T: Into<crate::types::InputMediaAudio>>(mut self, val: T) -> Self {
         self.audio = val.into();
         self
     }

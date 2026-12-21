@@ -361,22 +361,27 @@ pub fn prepare_input_rich_message_media_content(
 pub fn prepare_input_rich_block(files: &mut Vec<InputFile>, block: &mut InputRichBlock) {
     match block {
         InputRichBlock::Animation(inner) => {
-            prepare_input_rich_message_media_content(files, &mut inner.animation);
+            prepare_file(files, &mut inner.animation.media);
+            prepare_optional_file(files, &mut inner.animation.thumbnail);
         }
         InputRichBlock::Audio(inner) => {
-            prepare_input_rich_message_media_content(files, &mut inner.audio);
+            prepare_file(files, &mut inner.audio.media);
+            prepare_optional_file(files, &mut inner.audio.thumbnail);
         }
         InputRichBlock::Document(inner) => {
-            prepare_input_rich_message_media_content(files, &mut inner.document);
+            prepare_file(files, &mut inner.document.media);
+            prepare_optional_file(files, &mut inner.document.thumbnail);
         }
         InputRichBlock::Photo(inner) => {
-            prepare_input_rich_message_media_content(files, &mut inner.photo);
+            prepare_file(files, &mut inner.photo.media);
         }
         InputRichBlock::Video(inner) => {
-            prepare_input_rich_message_media_content(files, &mut inner.video);
+            prepare_file(files, &mut inner.video.media);
+            prepare_optional_file(files, &mut inner.video.thumbnail);
+            prepare_optional_file(files, &mut inner.video.cover);
         }
         InputRichBlock::VoiceNote(inner) => {
-            prepare_input_rich_message_media_content(files, &mut inner.voice_note);
+            prepare_file(files, &mut inner.voice_note.media);
         }
         InputRichBlock::Blockquote(inner) => {
             for block in &mut inner.blocks {

@@ -6,7 +6,18 @@
 #[cfg_attr(not(feature = "deser"), derive(serde::Serialize, serde::Deserialize))]
 pub struct InputRichBlockAnimation {
     /// The animation. Caption is ignored.
-    pub animation: crate::types::InputRichMessageMediaContent,
+    #[cfg_attr(
+        not(feature = "deser"),
+        serde(with = "crate::serialization::rich_block_media::animation")
+    )]
+    #[cfg_attr(
+        feature = "deser",
+        deser(
+            serialize_as = crate::serialization::rich_block_media::animation::SerializeMedia,
+            deserialize_as = crate::serialization::rich_block_media::animation::DeserializeMedia
+        )
+    )]
+    pub animation: crate::types::InputMediaAnimation,
     /// Caption of the block
     #[cfg_attr(not(feature = "deser"), serde(skip_serializing_if = "Option::is_none"))]
     #[cfg_attr(feature = "deser", deser(skip_serializing_if = Option::is_none))]
@@ -21,7 +32,7 @@ impl InputRichBlockAnimation {
     /// # Notes
     /// Use builder methods to set optional fields.
     #[must_use]
-    pub fn new<T0: Into<crate::types::InputRichMessageMediaContent>>(animation: T0) -> Self {
+    pub fn new<T0: Into<crate::types::InputMediaAnimation>>(animation: T0) -> Self {
         Self {
             animation: animation.into(),
             caption: None,
@@ -30,10 +41,7 @@ impl InputRichBlockAnimation {
 
     /// The animation. Caption is ignored.
     #[must_use]
-    pub fn animation<T: Into<crate::types::InputRichMessageMediaContent>>(
-        mut self,
-        val: T,
-    ) -> Self {
+    pub fn animation<T: Into<crate::types::InputMediaAnimation>>(mut self, val: T) -> Self {
         self.animation = val.into();
         self
     }

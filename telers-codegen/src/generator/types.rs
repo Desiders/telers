@@ -8,8 +8,8 @@ use crate::{
             link_prefixed_type_mentions, link_subtype_mentions, normalize_doc_line_prefix,
         },
         helpers::{
-            format_attr_description, format_description, get_singular_and_plural_forms,
-            sanitize_field_name,
+            camel_to_snake, format_attr_description, format_description,
+            get_singular_and_plural_forms, sanitize_field_name,
         },
         type_utils::{HelperFieldSource, build_fields_subtypes_map, collect_common_fields},
     },
@@ -118,7 +118,11 @@ impl ToTokens for NormalizedSubtypeVariant {
     }
 }
 
-fn tokenize_field(field: &NormalizedField, ctx: &TypeDocContext<'_>) -> TokenStream {
+fn tokenize_field(
+    field: &NormalizedField,
+    ctx: &TypeDocContext<'_>,
+    is_rich_block: bool,
+) -> TokenStream {
     let name = sanitize_field_name(&field.name);
     let doc = format_field_doc(&field.description, &field.r#type, ctx);
     let raw_ty = &field.r#type;
@@ -129,11 +133,27 @@ fn tokenize_field(field: &NormalizedField, ctx: &TypeDocContext<'_>) -> TokenStr
     };
 
     if field.required {
-        if field.force_default {
-            quote! { #[doc = #doc] #[serde(default)] pub #name: #ty, }
-        } else {
-            quote! { #[doc = #doc] pub #name: #ty, }
-        }
+        // Telegram requires a nested discriminator even for a concrete media field.
+        let media_adapter = match raw_ty {
+            TypeKindInField::Telegram(media_type) if is_rich_block => media_type
+                .strip_prefix("InputMedia")
+                .filter(|kind| !kind.is_empty())
+                .map(|kind| {
+                    let module = format_ident!("{}", camel_to_snake(kind));
+                    let serde_adapter = format!("crate::serialization::rich_block_media::{module}");
+                    let adapter = quote! { crate::serialization::rich_block_media::#module };
+                    quote! {
+                        #[cfg_attr(not(feature = "deser"), serde(with = #serde_adapter))]
+                        #[cfg_attr(feature = "deser", deser(
+                            serialize_as = #adapter::SerializeMedia,
+                            deserialize_as = #adapter::DeserializeMedia
+                        ))]
+                    }
+                }),
+            _ => None,
+        };
+        let default = field.force_default.then(|| quote! { #[serde(default)] });
+        quote! { #[doc = #doc] #media_adapter #default pub #name: #ty, }
     } else {
         quote! {
             #[doc = #doc]
@@ -172,11 +192,15 @@ fn tokenize_type_definition(type_quote: &NormalizedType, ctx: &TypeDocContext<'_
 
     let derive_quotes = get_derives_for_types(type_quote);
     if type_quote.subtypes.is_empty() {
+        let is_rich_block = type_quote
+            .subtype_of
+            .iter()
+            .any(|parent| parent == "InputRichBlock");
         let fields = type_quote
             .fields
             .iter()
             .filter(|f| !f.is_tagged(tag_field, parent_tag_field))
-            .map(|f| tokenize_field(f, ctx));
+            .map(|f| tokenize_field(f, ctx, is_rich_block));
         let extra_field = if type_quote.has_extra_fields {
             quote! {
                 #[serde(flatten)]
