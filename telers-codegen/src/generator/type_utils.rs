@@ -1,7 +1,37 @@
 use crate::parser::api::{
-    NormalizedField, NormalizedSchema, NormalizedSubtypeVariant, NormalizedType,
+    NormalizedField, NormalizedSchema, NormalizedSubtypeVariant, NormalizedType, TypeKindInField,
 };
 use std::collections::BTreeMap;
+
+pub(crate) fn rich_block_media_tag<'a>(
+    block: &NormalizedType,
+    field: &'a NormalizedField,
+    schema: &NormalizedSchema,
+) -> Option<(&'a str, String)> {
+    let TypeKindInField::Telegram(media_type) = &field.r#type else {
+        return None;
+    };
+    if !field.required
+        || media_type
+            .strip_prefix("InputMedia")
+            .is_none_or(str::is_empty)
+        || !block
+            .subtype_of
+            .iter()
+            .any(|parent| parent == "InputRichBlock")
+    {
+        return None;
+    }
+
+    // The rich block has its own tag. Read the nested tag from the concrete media type.
+    let tag = schema.types[media_type]
+        .fields
+        .iter()
+        .find(|field| field.name == "type")
+        .and_then(NormalizedField::get_tagged_value)
+        .unwrap_or_else(|| panic!("Cannot extract the type tag for {media_type}"));
+    Some((media_type, tag))
+}
 
 #[derive(Clone, Copy)]
 pub enum HelperFieldSource<'a> {
