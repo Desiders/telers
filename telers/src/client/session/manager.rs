@@ -77,31 +77,38 @@ impl<S: Session> SessionManager<S> {
             send: Box::new(move |timeout| {
                 Box::pin(async move {
                     let response = self.session.make_request(bot, method, timeout).await?;
-                    map_result(response, |value| Ok(Box::new(value) as _))
+                    Ok(Response {
+                        ok: response.ok,
+                        result: response.result.map(|value| Box::new(value) as _),
+                        description: response.description,
+                        error_code: response.error_code,
+                        parameters: response.parameters,
+                    })
                 })
             }),
         };
         let response = next.run(request).await?;
         // A middleware can return without reaching Session::check_response.
-        if !response.ok || response.result.is_none() {
+        let (true, Some(result)) = (response.ok, response.result) else {
             return Err(anyhow::anyhow!(
                 "Middleware returned an invalid success response for {}",
                 request.method_name
             )
             .into());
-        }
-        map_result(response, |value| {
-            value
-                .downcast::<T::Return>()
-                .map(|value| *value)
-                .map_err(|_| {
-                    anyhow::anyhow!(
-                        "Middleware returned the wrong result type for {} (expected {})",
-                        request.method_name,
-                        type_name::<T::Return>(),
-                    )
-                    .into()
-                })
+        };
+        let result = result.downcast::<T::Return>().map_err(|_| {
+            anyhow::anyhow!(
+                "Middleware returned the wrong result type for {} (expected {})",
+                request.method_name,
+                type_name::<T::Return>(),
+            )
+        })?;
+        Ok(Response {
+            ok: response.ok,
+            result: Some(*result),
+            description: response.description,
+            error_code: response.error_code,
+            parameters: response.parameters,
         })
     }
 
@@ -133,19 +140,4 @@ impl<S: Session> SessionManager<S> {
             .result
             .ok_or_else(|| anyhow::anyhow!("Middleware returned an empty result").into())
     }
-}
-
-// Keep the envelope intact when crossing the boundary between typed methods
-// and the one middleware chain shared by all methods.
-fn map_result<T, U>(
-    response: Response<T>,
-    map: impl FnOnce(T) -> Result<U, SessionErrorKind>,
-) -> Result<Response<U>, SessionErrorKind> {
-    Ok(Response {
-        ok: response.ok,
-        result: response.result.map(map).transpose()?,
-        description: response.description,
-        error_code: response.error_code,
-        parameters: response.parameters,
-    })
 }
