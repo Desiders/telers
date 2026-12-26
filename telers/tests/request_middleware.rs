@@ -400,6 +400,7 @@ async fn logging_omits_secrets_and_ignored_methods() {
         (200, COUNT),
         (200, r#"{"ok":true,"result":true}"#),
         (429, LIMIT),
+        (200, "invalid json"),
     ]);
     let bot = Bot::with_client("123:secret", session)
         .on_middleware(RequestLogging::new().ignore_method("deleteWebhook"));
@@ -417,6 +418,10 @@ async fn logging_omits_secrets_and_ignored_methods() {
         ));
         assert!(matches!(
             bot.send(GetChatMemberCount::new(1)).await,
+            Err(SessionErrorKind::Parse(_))
+        ));
+        assert!(matches!(
+            bot.send(GetChatMemberCount::new(1)).await,
             Err(SessionErrorKind::Client(_))
         ));
     }
@@ -424,7 +429,7 @@ async fn logging_omits_secrets_and_ignored_methods() {
     .await;
 
     let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(logs.lines().count(), 3, "{logs}");
+    assert_eq!(logs.lines().count(), 4, "{logs}");
     for line in logs.lines() {
         assert!(line.contains("bot_id=123"), "{line}");
         assert!(line.contains("getChatMemberCount"), "{line}");
@@ -433,6 +438,7 @@ async fn logging_omits_secrets_and_ignored_methods() {
     }
     assert!(logs.contains("succeeded"), "{logs}");
     assert!(logs.contains("error_kind=\"telegram\""), "{logs}");
+    assert!(logs.contains("error_kind=\"parse\""), "{logs}");
     assert!(logs.contains("error_kind=\"client\""), "{logs}");
     assert!(!logs.contains("deleteWebhook"), "{logs}");
 }

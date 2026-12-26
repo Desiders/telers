@@ -69,14 +69,9 @@ pub trait TelegramMethod {
     /// This type represents a response from Telegram API, which is returned by the method
     type Return: DeserializeOwned;
 
-    /// The Bot API method name, available without preparing files or consuming the method.
-    ///
-    /// Custom methods should return the same name as [`Request::method_name`].
-    /// By default, the Rust type name identifies the method in logs.
+    /// Return the same Bot API name as [`Request::method_name`] without preparing files.
     #[must_use]
-    fn method_name(&self) -> &'static str {
-        std::any::type_name::<Self>()
-    }
+    fn method_name(&self) -> &'static str;
 
     /// This method is called when a request is sent to Telegram API.
     /// It's need for preparing a request to Telegram API.

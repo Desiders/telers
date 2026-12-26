@@ -1,5 +1,4 @@
 use super::{MiddlewareResult, Next, RequestContext, RequestMiddleware};
-use crate::errors::SessionErrorKind;
 
 use std::time::Instant;
 use tracing::{event, Level};
@@ -52,21 +51,14 @@ impl RequestMiddleware for RequestLogging {
                 ?elapsed,
                 "Bot API request succeeded"
             ),
-            Err(error) => {
-                let error_kind = match error {
-                    SessionErrorKind::Client(_) => "client",
-                    SessionErrorKind::Parse(_) => "parse",
-                    SessionErrorKind::Telegram(_) => "telegram",
-                };
-                event!(
-                    Level::ERROR,
-                    bot_id,
-                    method_name,
-                    ?elapsed,
-                    error_kind,
-                    "Bot API request failed"
-                );
-            }
+            Err(error) => event!(
+                Level::ERROR,
+                bot_id,
+                method_name,
+                ?elapsed,
+                error_kind = error.as_ref(),
+                "Bot API request failed"
+            ),
         }
         result
     }

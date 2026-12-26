@@ -18,12 +18,9 @@ pub trait TelegramMethod {
     type Method: serialization::Serialize;
     type Return: serialization::DeserializeOwned;
 
-    /// The Bot API method name for outgoing middleware. Custom methods can
-    /// override the Rust type name without building a request or taking files.
+    /// Return the same Bot API name as [`Request::method_name`] without preparing files.
     #[must_use]
-    fn method_name(&self) -> &'static str {
-        std::any::type_name::<Self>()
-    }
+    fn method_name(&self) -> &'static str;
 
     #[must_use]
     fn build_request<Client>(self, bot: &Bot<Client>) -> Request<Self::Method>;
