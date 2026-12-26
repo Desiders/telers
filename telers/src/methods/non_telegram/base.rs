@@ -13,7 +13,7 @@ use crate::{client::Bot, serialization};
 /// methods can continue implementing it directly. When importing both traits, use
 /// qualified calls to distinguish their `build_request` signatures.
 /// [`Bot::send`] and its variants require `Return: Send + 'static` so [outgoing
-/// middleware](crate::client::session::middleware) can inspect the parsed value.
+/// middleware](crate::middlewares::request) can inspect the parsed value.
 pub trait TelegramMethod {
     type Method: serialization::Serialize;
     type Return: serialization::DeserializeOwned;

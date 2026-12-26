@@ -6,13 +6,17 @@ use std::{
 };
 use telers::{
     client::{
-        session::{ClientResponse, ClientStreamResponse, MiddlewareResult, Next, RequestContext},
+        session::{ClientResponse, ClientStreamResponse},
         telegram::{APIServer, PRODUCTION},
-        RequestLogging, RequestMiddleware, Session, SessionManager,
+        Session, SessionManager,
     },
     errors::{SessionErrorKind, TelegramErrorKind},
     methods::{
         DeleteWebhook, GetChatMemberCount, Request, Response, TelegramMethod, UploadStickerFile,
+    },
+    middlewares::{
+        request::{Logging, MiddlewareResult, Next},
+        RequestContext, RequestMiddleware, RequestMiddlewareResult, RequestNext,
     },
     types::{File, InputFile},
     Bot,
@@ -98,13 +102,18 @@ impl Session for TestSession {
     }
 }
 
+#[derive(Clone)]
 struct Record(&'static str, Events);
 
 impl RequestMiddleware for Record {
-    async fn call(&self, request: RequestContext, next: Next<'_>) -> MiddlewareResult {
+    async fn call(
+        &mut self,
+        request: RequestContext,
+        next: RequestNext<'_>,
+    ) -> RequestMiddlewareResult {
         assert_eq!(request.bot_id, 123);
         self.1.lock().unwrap().push(self.0);
-        let result = next.run(request).await;
+        let result = next(request).await;
         let event = match &result {
             Ok(response) => {
                 assert!(response.ok);
@@ -139,16 +148,17 @@ async fn middleware_wraps_the_parsed_call_in_registration_order() {
     async fn timeout(mut request: RequestContext, next: Next<'_>) -> MiddlewareResult {
         assert_eq!(request.timeout, None);
         request.timeout = Some(7.0);
-        next.run(request).await
+        next(request).await
     }
 
     let session = TestSession::new(&[(200, COUNT), (200, COUNT)]);
     let events = session.events.clone();
-    let bot = Bot::with_client("123:token", session).on_middleware(Record("outer", events.clone()));
+    let bot = Bot::with_client("123:token", session)
+        .on_request_middleware(Record("outer", events.clone()));
     let clone = bot
         .clone()
-        .on_middleware(Record("inner", events.clone()))
-        .on_middleware(timeout);
+        .on_request_middleware(Record("inner", events.clone()))
+        .on_request_middleware(timeout);
 
     assert_eq!(clone.send(GetChatMemberCount::new(1)).await.unwrap(), 42);
     assert_eq!(bot.send(GetChatMemberCount::new(2)).await.unwrap(), 42);
@@ -164,6 +174,56 @@ async fn middleware_wraps_the_parsed_call_in_registration_order() {
             "outer",
             "getChatMemberCount",
             "outer",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn session_registers_middleware_in_order_and_clones_it_per_call() {
+    #[derive(Clone)]
+    struct SetTimeout(Option<f32>);
+
+    impl RequestMiddleware for SetTimeout {
+        async fn call(
+            &mut self,
+            mut request: RequestContext,
+            next: RequestNext<'_>,
+        ) -> RequestMiddlewareResult {
+            request.timeout = self.0.take();
+            next(request).await
+        }
+    }
+
+    let session = TestSession::new(&[(200, COUNT), (200, COUNT)]);
+    let events = session.events.clone();
+    let recorded = events.clone();
+    let mut bot = Bot::with_client("123:token", session);
+    bot.session
+        .request_middlewares
+        .register(
+            async move |request: RequestContext, next: RequestNext<'_>| {
+                assert_eq!(request.timeout, Some(7.0));
+                recorded.lock().unwrap().push("observer");
+                next(request).await
+            },
+        )
+        .register_at_position(0, SetTimeout(Some(7.0)));
+
+    for chat_id in [1, 2] {
+        assert_eq!(
+            bot.send(GetChatMemberCount::new(chat_id)).await.unwrap(),
+            42
+        );
+    }
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "observer",
+            "getChatMemberCount",
+            "timeout",
+            "observer",
+            "getChatMemberCount",
+            "timeout",
         ]
     );
 }
@@ -192,10 +252,10 @@ async fn middleware_keeps_a_borrowed_custom_method_and_its_response_parser() {
 
     let data = String::from("non-static input");
     let session = TestSession::new(&[(200, "custom framing")]);
-    let bot = Bot::with_client("123:token", session).on_middleware(
+    let bot = Bot::with_client("123:token", session).on_request_middleware(
         async |request: RequestContext, next: Next<'_>| {
             assert_eq!(request.method_name, "custom");
-            let response = next.run(request).await?;
+            let response = next(request).await?;
             assert_eq!(response.description.as_deref(), Some("members"));
             Ok(response)
         },
@@ -207,8 +267,8 @@ async fn middleware_keeps_a_borrowed_custom_method_and_its_response_parser() {
 async fn one_chain_handles_different_result_types_and_leaves_file_streams_intact() {
     let session = TestSession::new(&[(200, COUNT), (200, FILE), (200, FILE)]);
     let events = session.events.clone();
-    let bot =
-        Bot::with_client("123:token", session).on_middleware(Record("middleware", events.clone()));
+    let bot = Bot::with_client("123:token", session)
+        .on_request_middleware(Record("middleware", events.clone()));
 
     assert_eq!(bot.send(GetChatMemberCount::new(1)).await.unwrap(), 42);
     let file = InputFile::stream(stream::iter([Ok(Bytes::from_static(b"sticker"))]));
@@ -248,8 +308,8 @@ async fn middleware_sees_typed_failures_and_each_retry_attempt() {
         (200, "invalid json"),
     ]);
     let events = session.events.clone();
-    let bot =
-        Bot::with_client("123:token", session).on_middleware(Record("middleware", events.clone()));
+    let bot = Bot::with_client("123:token", session)
+        .on_request_middleware(Record("middleware", events.clone()));
     let method = GetChatMemberCount::new(1);
     assert_eq!(
         bot.send_with_timeout_and_retry(method.clone(), 7.0, 1)
@@ -310,8 +370,8 @@ async fn short_circuit_skips_the_session_and_rejects_mismatched_results() {
     let session = TestSession::default();
     let events = session.events.clone();
     let bot = Bot::with_client("123:token", session)
-        .on_middleware(cached)
-        .on_middleware(Record("skipped", events.clone()));
+        .on_request_middleware(cached)
+        .on_request_middleware(Record("skipped", events.clone()));
     assert_eq!(bot.send(GetChatMemberCount::new(1)).await.unwrap(), 9);
     assert!(matches!(
         bot.send(DeleteWebhook::new()).await,
@@ -323,7 +383,7 @@ async fn short_circuit_skips_the_session_and_rejects_mismatched_results() {
 #[tokio::test]
 async fn malformed_middleware_responses_never_become_successful_bot_results() {
     async fn malformed(request: RequestContext, next: Next<'_>) -> MiddlewareResult {
-        let mut response = next.run(request).await?;
+        let mut response = next(request).await?;
         if request.timeout.is_some() {
             response.ok = false;
         } else {
@@ -333,7 +393,7 @@ async fn malformed_middleware_responses_never_become_successful_bot_results() {
     }
 
     let session = TestSession::new(&[(200, COUNT), (200, COUNT)]);
-    let bot = Bot::with_client("123:token", session).on_middleware(malformed);
+    let bot = Bot::with_client("123:token", session).on_request_middleware(malformed);
     let method = GetChatMemberCount::new(1);
     assert!(matches!(
         bot.send(method.clone()).await,
@@ -348,7 +408,7 @@ async fn malformed_middleware_responses_never_become_successful_bot_results() {
 #[tokio::test]
 async fn manager_preserves_the_envelope_and_accepts_a_typed_replacement() {
     async fn increment(request: RequestContext, next: Next<'_>) -> MiddlewareResult {
-        let mut response = next.run(request).await?;
+        let mut response = next(request).await?;
         *response
             .result
             .as_mut()
@@ -359,7 +419,7 @@ async fn manager_preserves_the_envelope_and_accepts_a_typed_replacement() {
     }
 
     let mut manager = SessionManager::new(TestSession::new(&[(200, COUNT)]));
-    manager.register(increment);
+    manager.request_middlewares.register(increment);
     let response = manager
         .make_request(
             &Bot::<TestSession>::default(),
@@ -391,7 +451,7 @@ async fn logging_times_requests_and_omits_secrets_and_ignored_methods() {
     let output = Writer::default();
     let writer = output.clone();
     let subscriber = tracing_subscriber::fmt()
-        .with_env_filter("off,telers::client::session::middleware=debug")
+        .with_env_filter("off,telers::middlewares::request=debug")
         .without_time()
         .with_ansi(false)
         .with_writer(move || writer.clone())
@@ -403,7 +463,7 @@ async fn logging_times_requests_and_omits_secrets_and_ignored_methods() {
         (200, "invalid json"),
     ]);
     let bot = Bot::with_client("123:secret", session)
-        .on_middleware(RequestLogging::new().ignore_method("deleteWebhook"));
+        .on_request_middleware(Logging::new().ignore_method("deleteWebhook"));
     async {
         assert_eq!(
             bot.send_with_timeout(GetChatMemberCount::new(1), 7.0)

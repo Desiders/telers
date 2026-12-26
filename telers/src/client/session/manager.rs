@@ -1,25 +1,24 @@
 //! Run outgoing middleware around a session's [`Session::make_request`].
 
-use super::{
-    middleware::{DynMiddleware, Next, RequestContext, RequestMiddleware},
-    Session,
-};
+use super::Session;
 use crate::{
     errors::SessionErrorKind,
     methods::{Response, TelegramMethod},
+    middlewares::{request::Manager as RequestMiddlewareManager, RequestContext},
     Bot,
 };
 
-use std::{any::type_name, sync::Arc};
+use std::any::type_name;
 
 /// A session with outgoing middleware shared across bot clones.
 ///
 /// [`Bot::with_client`] wraps any client automatically. Register middleware
-/// with [`Bot::on_middleware`] or use a manager directly with [`Self::make_request`].
+/// with [`Bot::on_request_middleware`] or [`Self::request_middlewares`].
 #[derive(Clone, Default)]
 pub struct SessionManager<S> {
     session: S,
-    middlewares: Arc<Vec<Arc<dyn DynMiddleware>>>,
+    /// Middleware applied to outgoing Bot API requests in registration order.
+    pub request_middlewares: RequestMiddlewareManager,
 }
 
 impl<S> SessionManager<S> {
@@ -28,7 +27,7 @@ impl<S> SessionManager<S> {
     pub fn new(session: S) -> Self {
         Self {
             session,
-            middlewares: Arc::default(),
+            request_middlewares: RequestMiddlewareManager::default(),
         }
     }
 
@@ -36,12 +35,6 @@ impl<S> SessionManager<S> {
     #[must_use]
     pub const fn inner(&self) -> &S {
         &self.session
-    }
-
-    /// Append middleware in registration order. Existing clones keep their chain.
-    pub fn register(&mut self, middleware: impl RequestMiddleware) -> &mut Self {
-        Arc::make_mut(&mut self.middlewares).push(Arc::new(middleware));
-        self
     }
 }
 
@@ -63,7 +56,7 @@ impl<S: Session> SessionManager<S> {
         T::Method: Send + Sync,
         T::Return: Send + 'static,
     {
-        if self.middlewares.is_empty() {
+        if self.request_middlewares.is_empty() {
             return self.session.make_request(bot, method, timeout).await;
         }
 
@@ -72,11 +65,14 @@ impl<S: Session> SessionManager<S> {
             method_name: method.method_name(),
             timeout,
         };
-        let next = Next {
-            middlewares: &self.middlewares,
-            send: Box::new(move |timeout| {
+        let next = self
+            .request_middlewares
+            .wrap_to_next(Box::new(move |request| {
                 Box::pin(async move {
-                    let response = self.session.make_request(bot, method, timeout).await?;
+                    let response = self
+                        .session
+                        .make_request(bot, method, request.timeout)
+                        .await?;
                     Ok(Response {
                         ok: response.ok,
                         result: response.result.map(|value| Box::new(value) as _),
@@ -85,9 +81,8 @@ impl<S: Session> SessionManager<S> {
                         parameters: response.parameters,
                     })
                 })
-            }),
-        };
-        let response = next.run(request).await?;
+            }));
+        let response = next(request).await?;
         // A middleware can return without reaching Session::check_response.
         let (true, Some(result)) = (response.ok, response.result) else {
             return Err(anyhow::anyhow!(
@@ -128,7 +123,7 @@ impl<S: Session> SessionManager<S> {
         T::Method: Send + Sync,
         T::Return: Send + 'static,
     {
-        if self.middlewares.is_empty() {
+        if self.request_middlewares.is_empty() {
             return self
                 .session
                 .make_request_and_get_result(bot, method, timeout)

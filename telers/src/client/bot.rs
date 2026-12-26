@@ -64,11 +64,12 @@
 
 pub mod download;
 
-use super::{RequestMiddleware, Reqwest, Session, SessionManager};
+use super::{Reqwest, Session, SessionManager};
 
 use crate::{
     errors::{SessionErrorKind, TelegramErrorKind},
     methods::{GetMe, TelegramMethod},
+    middlewares::RequestMiddleware,
     types::BotFullInfo,
     utils::token,
 };
@@ -184,8 +185,8 @@ pub struct Bot<Client = Reqwest> {
     token: Arc<SecretString>,
     /// Bot id, extracted from the token
     pub id: i64,
-    /// Session and outgoing request middleware
-    session: SessionManager<Client>,
+    /// Session and middleware for outgoing Bot API requests.
+    pub session: SessionManager<Client>,
     /// Bot information shared by [`Bot::username`] and command mention checks
     info: Arc<OnceCell<BotFullInfo>>,
 }
@@ -211,22 +212,23 @@ impl<Client> Bot<Client> {
 
     /// Run middleware around each outgoing Bot API call, including each retry.
     ///
+    /// This is a shortcut for `bot.session.request_middlewares.register(middleware)`.
     /// The first registered middleware runs first and receives the response last.
     /// This works with any [`Session`], including [`Bot::with_client`]. Cloning the
     /// bot shares its registered middleware. Adding middleware to a clone leaves
     /// the original bot's chain unchanged.
     ///
     /// ```rust
-    /// use telers::{client::RequestLogging, Bot};
+    /// use telers::{middlewares::request::Logging, Bot};
     ///
     /// let bot =
-    ///     Bot::new("123:token").on_middleware(RequestLogging::new().ignore_method("getUpdates"));
+    ///     Bot::new("123:token").on_request_middleware(Logging::new().ignore_method("getUpdates"));
     /// ```
     ///
-    /// See [outgoing middleware](crate::client::session::middleware) for a custom example.
+    /// See [outgoing middleware](crate::middlewares::request) for a custom example.
     #[must_use]
-    pub fn on_middleware(mut self, middleware: impl RequestMiddleware) -> Self {
-        self.session.register(middleware);
+    pub fn on_request_middleware(mut self, middleware: impl RequestMiddleware) -> Self {
+        self.session.request_middlewares.register(middleware);
         self
     }
 

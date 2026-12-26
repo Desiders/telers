@@ -1,6 +1,4 @@
-//! Run shared logic around routing or around a matched handler.
-//!
-//! For outgoing Bot API calls, see [request middleware](crate::client::session::middleware).
+//! Run shared logic around routing, matched handlers, or outgoing Bot API calls.
 //!
 //! ```text
 //! outer middleware → observer filters → handler filters → inner middleware → handler
@@ -12,6 +10,8 @@
 //! - Use [inner middleware](inner) for work that requires a match. If a
 //!   handler returns [`Skip`](crate::event::EventReturn::Skip), the next
 //!   matching handler runs its own inner chain.
+//! - Use [request middleware](request) on [`Bot::on_request_middleware`](crate::Bot::on_request_middleware)
+//!   to wrap outgoing calls, including calls made outside a handler.
 //!
 //! # Built-in middleware
 //!
@@ -42,7 +42,8 @@
 //!
 //! Call `next(request).await` to continue. Code after the call can inspect the
 //! result or clean up. Returning without calling `next` stops that chain.
-//! See [`OuterMiddleware`] and [`InnerMiddleware`] for the two signatures.
+//! [`OuterMiddleware`] and [`InnerMiddleware`] receive an incoming [`Request`](crate::Request).
+//! [`RequestMiddleware`] receives a [`RequestContext`] for one outgoing call.
 //!
 //! ```rust
 //! use telers::{middlewares::OuterNext, Request, Router};
@@ -61,6 +62,7 @@
 
 pub mod inner;
 pub mod outer;
+pub mod request;
 
 pub use inner::{
     Middleware as InnerMiddleware, MiddlewareResponse as InnerMiddlewareResponse,
@@ -69,4 +71,9 @@ pub use inner::{
 pub use outer::{
     Middleware as OuterMiddleware, MiddlewareResponse as OuterMiddlewareResponse,
     MiddlewareResult as OuterMiddlewareResult, Next as OuterNext,
+};
+pub use request::{
+    Logging as RequestLogging, Middleware as RequestMiddleware,
+    MiddlewareResponse as RequestMiddlewareResponse, MiddlewareResult as RequestMiddlewareResult,
+    Next as RequestNext, RequestContext,
 };

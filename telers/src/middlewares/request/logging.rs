@@ -1,4 +1,4 @@
-use super::{MiddlewareResult, Next, RequestContext, RequestMiddleware};
+use super::{Middleware, MiddlewareResult, Next, RequestContext};
 
 use std::time::Instant;
 use tracing::{event, Level};
@@ -9,11 +9,11 @@ use tracing::{event, Level};
 /// at `DEBUG` and failures at `ERROR`. It omits payloads and error messages
 /// because custom sessions can include bot tokens in their errors.
 #[derive(Debug, Clone, Default)]
-pub struct RequestLogging {
+pub struct Logging {
     ignore_methods: Vec<&'static str>,
 }
 
-impl RequestLogging {
+impl Logging {
     /// Log all Bot API methods.
     #[must_use]
     pub const fn new() -> Self {
@@ -30,19 +30,19 @@ impl RequestLogging {
     }
 }
 
-impl RequestMiddleware for RequestLogging {
-    async fn call(&self, request: RequestContext, next: Next<'_>) -> MiddlewareResult {
+impl Middleware for Logging {
+    async fn call(&mut self, request: RequestContext, next: Next<'_>) -> MiddlewareResult {
         let RequestContext {
             bot_id,
             method_name,
             ..
         } = request;
         if self.ignore_methods.contains(&method_name) {
-            return next.run(request).await;
+            return next(request).await;
         }
 
         let now = Instant::now();
-        let result = next.run(request).await;
+        let result = next(request).await;
         let elapsed = now.elapsed();
 
         match result {
