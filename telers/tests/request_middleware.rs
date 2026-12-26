@@ -374,7 +374,7 @@ async fn manager_preserves_the_envelope_and_accepts_a_typed_replacement() {
 }
 
 #[tokio::test]
-async fn logging_omits_secrets_and_ignored_methods() {
+async fn logging_times_requests_and_omits_secrets_and_ignored_methods() {
     #[derive(Clone, Default)]
     struct Writer(Arc<Mutex<Vec<u8>>>);
     impl std::io::Write for Writer {
@@ -391,7 +391,7 @@ async fn logging_omits_secrets_and_ignored_methods() {
     let output = Writer::default();
     let writer = output.clone();
     let subscriber = tracing_subscriber::fmt()
-        .with_env_filter("off,telers::client::session::middleware=info")
+        .with_env_filter("off,telers::client::session::middleware=debug")
         .without_time()
         .with_ansi(false)
         .with_writer(move || writer.clone())
@@ -430,15 +430,24 @@ async fn logging_omits_secrets_and_ignored_methods() {
 
     let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
     assert_eq!(logs.lines().count(), 4, "{logs}");
-    for line in logs.lines() {
+    for (index, line) in logs.lines().enumerate() {
+        if index == 0 {
+            assert!(line.contains("DEBUG"), "{line}");
+            assert!(line.contains("Bot API request finished"), "{line}");
+        } else {
+            assert!(line.contains("ERROR"), "{line}");
+            assert!(line.contains("Bot API request failed"), "{line}");
+        }
         assert!(line.contains("bot_id=123"), "{line}");
-        assert!(line.contains("getChatMemberCount"), "{line}");
-        assert!(!line.contains("secret"), "{line}");
-        assert!(!line.contains("members"), "{line}");
+        assert!(
+            line.contains("method_name=\"getChatMemberCount\""),
+            "{line}"
+        );
+        assert!(line.contains("Execution time: "), "{line}");
     }
-    assert!(logs.contains("succeeded"), "{logs}");
-    assert!(logs.contains("error_kind=\"telegram\""), "{logs}");
-    assert!(logs.contains("error_kind=\"parse\""), "{logs}");
-    assert!(logs.contains("error_kind=\"client\""), "{logs}");
+    assert!(!logs.contains("error_kind"), "{logs}");
+    assert!(!logs.contains("secret"), "{logs}");
+    assert!(!logs.contains("members"), "{logs}");
+    assert!(!logs.contains("slow down"), "{logs}");
     assert!(!logs.contains("deleteWebhook"), "{logs}");
 }

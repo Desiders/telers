@@ -3,10 +3,11 @@ use super::{MiddlewareResult, Next, RequestContext, RequestMiddleware};
 use std::time::Instant;
 use tracing::{event, Level};
 
-/// Log the bot ID, method name, outcome and duration of each Bot API request.
+/// Log the bot ID, method name and execution time after each Bot API request.
 ///
-/// Logs successes at `INFO` and failures at `ERROR`. Request and response data,
-/// tokens and error messages from custom sessions are omitted.
+/// Like [inner logging](crate::middlewares::inner::Logging), this logs successes
+/// at `DEBUG` and failures at `ERROR`. It omits payloads and error messages
+/// because custom sessions can include bot tokens in their errors.
 #[derive(Debug, Clone, Default)]
 pub struct RequestLogging {
     ignore_methods: Vec<&'static str>,
@@ -40,26 +41,25 @@ impl RequestMiddleware for RequestLogging {
             return next.run(request).await;
         }
 
-        let start = Instant::now();
+        let now = Instant::now();
         let result = next.run(request).await;
-        let elapsed = start.elapsed();
-        match &result {
+        let elapsed = now.elapsed();
+
+        match result {
             Ok(_) => event!(
-                Level::INFO,
+                Level::DEBUG,
                 bot_id,
                 method_name,
-                ?elapsed,
-                "Bot API request succeeded"
+                "Bot API request finished. Execution time: {elapsed:.2?}",
             ),
-            Err(error) => event!(
+            Err(_) => event!(
                 Level::ERROR,
                 bot_id,
                 method_name,
-                ?elapsed,
-                error_kind = error.as_ref(),
-                "Bot API request failed"
+                "Bot API request failed. Execution time: {elapsed:.2?}",
             ),
         }
+
         result
     }
 }

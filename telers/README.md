@@ -68,7 +68,8 @@ Send the resulting request with `bot.send(request).await?`.
 ## Outgoing requests
 
 Use `Bot::on_middleware` to run code around each Bot API call. This example
-logs the method, bot ID, duration and outcome through `tracing` and skips polling.
+skips polling and logs the method, bot ID and execution time through `tracing`.
+Successful calls log at `DEBUG` and failures at `ERROR`.
 
 ```rust
 use telers::{client::RequestLogging, Bot};

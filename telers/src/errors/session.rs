@@ -14,8 +14,7 @@ use thiserror;
 /// Usually it's a wrapper for [`TelegramErrorKind`] errors,
 /// but it can also been a wrapper for any other error that can occur when sending request or parsing response, for example [`crate::serialization::Error`].
 /// Possible Telegram Bot API errors are described in enum [`TelegramErrorKind`], check it out.
-#[derive(Debug, thiserror::Error, strum_macros::AsRefStr)]
-#[strum(serialize_all = "snake_case")]
+#[derive(Debug, thiserror::Error)]
 pub enum ErrorKind {
     /// Error while sending request or decoding response
     #[error(transparent)]
