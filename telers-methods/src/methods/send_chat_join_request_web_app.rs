@@ -47,7 +47,11 @@ impl super::TelegramMethod for SendChatJoinRequestWebApp {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "sendChatJoinRequestWebApp"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendChatJoinRequestWebApp", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -59,9 +59,13 @@ impl super::TelegramMethod for UploadStickerFile {
     type Method = Self;
     type Return = crate::types::File;
 
+    fn method_name(&self) -> &'static str {
+        "uploadStickerFile"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_file(&mut files, &mut self.sticker);
-        super::Request::new("uploadStickerFile", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

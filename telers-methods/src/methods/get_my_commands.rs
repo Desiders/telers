@@ -66,7 +66,11 @@ impl super::TelegramMethod for GetMyCommands {
     type Method = Self;
     type Return = Box<[crate::types::BotCommand]>;
 
+    fn method_name(&self) -> &'static str {
+        "getMyCommands"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getMyCommands", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

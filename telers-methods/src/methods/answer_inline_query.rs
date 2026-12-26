@@ -160,9 +160,13 @@ impl super::TelegramMethod for AnswerInlineQuery {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "answerInlineQuery"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_inline_query_results(&mut files, self.results.iter_mut().collect());
-        super::Request::new("answerInlineQuery", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

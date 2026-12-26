@@ -33,7 +33,11 @@ impl super::TelegramMethod for RemoveChatVerification {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "removeChatVerification"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("removeChatVerification", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

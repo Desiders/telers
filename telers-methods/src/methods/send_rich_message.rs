@@ -284,9 +284,13 @@ impl super::TelegramMethod for SendRichMessage {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendRichMessage"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_input_rich_message(&mut files, &mut self.rich_message);
-        super::Request::new("sendRichMessage", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

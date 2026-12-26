@@ -497,12 +497,16 @@ impl super::TelegramMethod for SendAnimation {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendAnimation"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_file(&mut files, &mut self.animation);
         if let Some(file) = &mut self.thumbnail {
             super::prepare_file(&mut files, file);
         }
-        super::Request::new("sendAnimation", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

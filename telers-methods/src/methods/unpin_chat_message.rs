@@ -74,7 +74,11 @@ impl super::TelegramMethod for UnpinChatMessage {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "unpinChatMessage"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("unpinChatMessage", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

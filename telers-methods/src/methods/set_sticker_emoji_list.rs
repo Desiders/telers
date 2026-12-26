@@ -73,7 +73,11 @@ impl super::TelegramMethod for SetStickerEmojiList {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setStickerEmojiList"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("setStickerEmojiList", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

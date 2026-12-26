@@ -119,12 +119,16 @@ impl TelegramMethod for NativeMethod {
     type Method = NativeData;
     type Return = NativeData;
 
+    fn method_name(&self) -> &'static str {
+        "nativeMethod"
+    }
+
     fn build_request<Client>(
         self,
         _bot: &telers::Bot<Client>,
     ) -> telers::methods::Request<Self::Method> {
         telers::methods::Request::new(
-            "nativeMethod",
+            self.method_name(),
             NativeData {
                 answer: u128::MAX,
             },

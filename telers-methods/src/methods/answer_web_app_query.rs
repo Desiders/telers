@@ -47,7 +47,11 @@ impl super::TelegramMethod for AnswerWebAppQuery {
     type Method = Self;
     type Return = crate::types::SentWebAppMessage;
 
+    fn method_name(&self) -> &'static str {
+        "answerWebAppQuery"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("answerWebAppQuery", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

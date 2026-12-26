@@ -187,11 +187,15 @@ impl super::TelegramMethod for SetWebhook {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setWebhook"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         if let Some(file) = &mut self.certificate {
             super::prepare_file(&mut files, file);
         }
-        super::Request::new("setWebhook", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

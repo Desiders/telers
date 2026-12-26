@@ -33,7 +33,11 @@ impl super::TelegramMethod for GetBusinessAccountStarBalance {
     type Method = Self;
     type Return = crate::types::StarAmount;
 
+    fn method_name(&self) -> &'static str {
+        "getBusinessAccountStarBalance"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getBusinessAccountStarBalance", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

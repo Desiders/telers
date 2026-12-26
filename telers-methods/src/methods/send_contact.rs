@@ -333,7 +333,11 @@ impl super::TelegramMethod for SendContact {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendContact"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendContact", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

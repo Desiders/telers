@@ -460,12 +460,16 @@ impl super::TelegramMethod for SendAudio {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendAudio"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_file(&mut files, &mut self.audio);
         if let Some(file) = &mut self.thumbnail {
             super::prepare_file(&mut files, file);
         }
-        super::Request::new("sendAudio", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

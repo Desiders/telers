@@ -484,30 +484,33 @@ fn tokenize_telegram_method_impl(method_quote: &NormalizedMethod) -> TokenStream
     let return_type_tokens = tokenize_method_return_type(&method_quote.returns);
     let prepare_steps = collect_prepare_steps(method_quote);
 
-    if prepare_steps.is_empty() {
-        return quote! {
-            impl super::TelegramMethod for #method_name {
-                type Method = Self;
-                type Return = #return_type_tokens;
-
-                fn build_request(self) -> super::Request<Self::Method> {
-                    super::Request::new(#method_api_name, self, None)
-                }
+    let build_request = if prepare_steps.is_empty() {
+        quote! {
+            fn build_request(self) -> super::Request<Self::Method> {
+                super::Request::new(self.method_name(), self, None)
             }
-        };
-    }
+        }
+    } else {
+        quote! {
+            fn build_request(mut self) -> super::Request<Self::Method> {
+                let mut files = vec![];
+                #( #prepare_steps )*
+
+                super::Request::new(self.method_name(), self, Some(files))
+            }
+        }
+    };
 
     quote! {
         impl super::TelegramMethod for #method_name {
             type Method = Self;
             type Return = #return_type_tokens;
 
-            fn build_request(mut self) -> super::Request<Self::Method> {
-                let mut files = vec![];
-                #( #prepare_steps )*
-
-                super::Request::new(#method_api_name, self, Some(files))
+            fn method_name(&self) -> &'static str {
+                #method_api_name
             }
+
+            #build_request
         }
     }
 }

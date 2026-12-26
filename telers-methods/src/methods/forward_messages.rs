@@ -166,7 +166,11 @@ impl super::TelegramMethod for ForwardMessages {
     type Method = Self;
     type Return = Box<[crate::types::MessageId]>;
 
+    fn method_name(&self) -> &'static str {
+        "forwardMessages"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("forwardMessages", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

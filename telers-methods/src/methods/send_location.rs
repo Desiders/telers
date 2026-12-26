@@ -371,7 +371,11 @@ impl super::TelegramMethod for SendLocation {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendLocation"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendLocation", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -245,7 +245,11 @@ impl super::TelegramMethod for EditMessageCaption {
     type Method = Self;
     type Return = crate::Either<crate::types::Message, bool>;
 
+    fn method_name(&self) -> &'static str {
+        "editMessageCaption"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("editMessageCaption", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

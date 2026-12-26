@@ -47,7 +47,11 @@ impl super::TelegramMethod for DeleteForumTopic {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "deleteForumTopic"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("deleteForumTopic", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

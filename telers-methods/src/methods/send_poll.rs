@@ -889,6 +889,10 @@ impl super::TelegramMethod for SendPoll {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendPoll"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_input_poll_options(&mut files, self.options.iter_mut().collect());
@@ -898,6 +902,6 @@ impl super::TelegramMethod for SendPoll {
         if let Some(media) = &mut self.media {
             super::prepare_input_poll_media(&mut files, media);
         }
-        super::Request::new("sendPoll", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

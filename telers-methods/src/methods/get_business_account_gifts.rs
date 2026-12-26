@@ -226,7 +226,11 @@ impl super::TelegramMethod for GetBusinessAccountGifts {
     type Method = Self;
     type Return = crate::types::OwnedGifts;
 
+    fn method_name(&self) -> &'static str {
+        "getBusinessAccountGifts"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getBusinessAccountGifts", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

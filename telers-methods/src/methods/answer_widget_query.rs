@@ -55,7 +55,11 @@ impl super::TelegramMethod for AnswerWidgetQuery {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "answerWidgetQuery"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("answerWidgetQuery", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

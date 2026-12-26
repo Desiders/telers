@@ -1,5 +1,7 @@
 //! Run shared logic around routing or around a matched handler.
 //!
+//! For outgoing Bot API calls, see [request middleware](crate::client::session::middleware).
+//!
 //! ```text
 //! outer middleware → observer filters → handler filters → inner middleware → handler
 //! ```

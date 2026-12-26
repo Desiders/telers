@@ -81,7 +81,11 @@ impl super::TelegramMethod for CreateChatSubscriptionInviteLink {
     type Method = Self;
     type Return = crate::types::ChatInviteLink;
 
+    fn method_name(&self) -> &'static str {
+        "createChatSubscriptionInviteLink"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("createChatSubscriptionInviteLink", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

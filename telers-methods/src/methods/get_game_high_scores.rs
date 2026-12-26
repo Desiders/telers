@@ -93,7 +93,11 @@ impl super::TelegramMethod for GetGameHighScores {
     type Method = Self;
     type Return = Box<[crate::types::GameHighScore]>;
 
+    fn method_name(&self) -> &'static str {
+        "getGameHighScores"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getGameHighScores", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -386,7 +386,11 @@ impl super::TelegramMethod for CopyMessage {
     type Method = Self;
     type Return = crate::types::MessageId;
 
+    fn method_name(&self) -> &'static str {
+        "copyMessage"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("copyMessage", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

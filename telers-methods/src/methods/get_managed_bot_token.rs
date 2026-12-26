@@ -33,7 +33,11 @@ impl super::TelegramMethod for GetManagedBotToken {
     type Method = Self;
     type Return = Box<str>;
 
+    fn method_name(&self) -> &'static str {
+        "getManagedBotToken"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getManagedBotToken", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

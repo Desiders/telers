@@ -47,7 +47,11 @@ impl super::TelegramMethod for GetUserChatBoosts {
     type Method = Self;
     type Return = crate::types::UserChatBoosts;
 
+    fn method_name(&self) -> &'static str {
+        "getUserChatBoosts"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getUserChatBoosts", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

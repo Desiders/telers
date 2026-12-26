@@ -47,7 +47,11 @@ impl super::TelegramMethod for BanChatSenderChat {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "banChatSenderChat"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("banChatSenderChat", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

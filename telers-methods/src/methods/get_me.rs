@@ -23,7 +23,11 @@ impl super::TelegramMethod for GetMe {
     type Method = Self;
     type Return = crate::types::BotFullInfo;
 
+    fn method_name(&self) -> &'static str {
+        "getMe"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getMe", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

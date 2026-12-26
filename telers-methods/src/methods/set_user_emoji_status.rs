@@ -77,7 +77,11 @@ impl super::TelegramMethod for SetUserEmojiStatus {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setUserEmojiStatus"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("setUserEmojiStatus", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

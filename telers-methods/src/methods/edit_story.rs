@@ -216,9 +216,13 @@ impl super::TelegramMethod for EditStory {
     type Method = Self;
     type Return = crate::types::Story;
 
+    fn method_name(&self) -> &'static str {
+        "editStory"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_input_story_content(&mut files, &mut self.content);
-        super::Request::new("editStory", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }
