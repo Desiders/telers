@@ -69,6 +69,7 @@ use super::{session::base::Session, Reqwest};
 use crate::{
     errors::{SessionErrorKind, TelegramErrorKind},
     methods::{GetMe, TelegramMethod},
+    types::BotFullInfo,
     utils::token,
 };
 
@@ -167,7 +168,7 @@ impl From<u32> for RetryPolicy {
 /// Represents a bot with its token and ID, also contains client for sending requests to Telegram API.
 /// # Notes
 /// This structure is cheap to clone, because the token is shared behind an [`Arc`] and the id is an
-/// [`i64`]. The cached username is shared behind an [`Arc`] too, so all clones resolve it once.
+/// [`i64`]. All clones share the cached [`GetMe`] response too.
 ///
 /// Default client is [`Reqwest`], which also is cheap to clone.
 ///
@@ -185,8 +186,8 @@ pub struct Bot<Client = Reqwest> {
     pub id: i64,
     /// Client for sending requests to Telegram API
     client: Client,
-    /// Bot username, requested with [`GetMe`] by [`Bot::username`] and then kept for every clone
-    username: Arc<OnceCell<Option<Box<str>>>>,
+    /// Bot information shared by [`Bot::username`] and command mention checks
+    info: Arc<OnceCell<BotFullInfo>>,
 }
 
 impl<Client> Bot<Client> {
@@ -204,7 +205,7 @@ impl<Client> Bot<Client> {
             token: Arc::new(SecretString::from(token.into_boxed_str())),
             id,
             client,
-            username: Arc::new(OnceCell::new()),
+            info: Arc::new(OnceCell::new()),
         }
     }
 
@@ -238,7 +239,7 @@ impl<Client: Default> Default for Bot<Client> {
             token: Arc::new(SecretString::from(Box::<str>::from(""))),
             id: 0,
             client: Client::default(),
-            username: Arc::new(OnceCell::new()),
+            info: Arc::new(OnceCell::new()),
         }
     }
 }
@@ -290,21 +291,20 @@ impl<Client> Display for Bot<Client> {
 }
 
 impl<Client: Session> Bot<Client> {
-    /// Returns the bot username without the leading `@`, or `None` if the bot has no username.
+    pub(crate) async fn cached_info(&self) -> Result<&BotFullInfo, SessionErrorKind> {
+        self.info.get_or_try_init(|| self.send(GetMe::new())).await
+    }
+
+    /// Returns the bot's primary username without the leading `@`, or `None` if it has no primary username.
     ///
     /// # Notes
-    /// The first call sends a [`GetMe`] request, every later call on this bot and on any of its
-    /// clones returns the cached value, so a bot username costs at most one request per bot.
+    /// This method and command mention checks share the first successful [`GetMe`] response
+    /// across all clones of this bot.
     ///
     /// # Errors
     /// If error occurred in the process of sending request to the Telegram API or parsing response
     pub async fn username(&self) -> Result<Option<&str>, SessionErrorKind> {
-        let username = self
-            .username
-            .get_or_try_init(|| async { self.send(GetMe {}).await.map(|user| user.username) })
-            .await?;
-
-        Ok(username.as_deref())
+        Ok(self.cached_info().await?.username.as_deref())
     }
 
     /// Use this method to send requests to Telegram API
@@ -511,7 +511,7 @@ impl<Client: Session> Bot<Client> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use crate::{
@@ -549,7 +549,7 @@ mod tests {
     ///
     /// `Clone` is derived so a cloned [`Bot`] keeps pointing at the same queue and counters.
     #[derive(Clone)]
-    struct MockSession {
+    pub(crate) struct MockSession {
         responses: Arc<Mutex<VecDeque<Result<ClientResponse, anyhow::Error>>>>,
         attempts: Arc<AtomicUsize>,
     }
@@ -622,37 +622,11 @@ mod tests {
         bot.client.attempts.load(Ordering::SeqCst)
     }
 
-    #[tokio::test]
-    async fn username_is_requested_once_and_shared_with_clones() {
-        const GET_ME_RESPONSE: &str = r#"{"ok":true,"result":{
-            "id":123,"is_bot":true,"first_name":"bot","username":"telers_bot",
-            "can_join_groups":false,
-            "can_read_all_group_messages":false,
-            "supports_guest_queries":false,
-            "supports_inline_queries":false,
-            "needs_inline_query_location":false,
-            "can_connect_to_business":false,
-            "has_main_web_app":false,
-            "has_topics_enabled":false,
-            "allows_users_to_create_topics":false,
-            "has_topic_sidebar":false,
-            "can_manage_bots":false,
-            "supports_join_request_queries":false
-        }}"#;
-
-        let bot = Bot::with_client(
-            "123:token",
-            MockSession::new(&[(OK_STATUS_CODE, GET_ME_RESPONSE)]),
-        );
-
-        assert_eq!(bot.username().await.unwrap(), Some("telers_bot"));
-        assert_eq!(bot.clone().username().await.unwrap(), Some("telers_bot"));
-        assert_eq!(attempts(&bot), 1);
-    }
-
-    #[tokio::test]
-    async fn username_is_none_for_a_bot_without_username() {
-        const GET_ME_RESPONSE: &str = r#"{"ok":true,"result":{
+    pub(crate) fn bot_with_usernames(
+        username: Option<&str>,
+        active_usernames: Option<&[&str]>,
+    ) -> Bot<MockSession> {
+        let mut response = serde_json::json!({"ok":true,"result":{
             "id":123,"is_bot":true,"first_name":"bot",
             "can_join_groups":false,
             "can_read_all_group_messages":false,
@@ -666,12 +640,32 @@ mod tests {
             "has_topic_sidebar":false,
             "can_manage_bots":false,
             "supports_join_request_queries":false
-        }}"#;
+        }});
+        if let Some(username) = username {
+            response["result"]["username"] = username.into();
+        }
+        if let Some(active_usernames) = active_usernames {
+            response["result"]["active_usernames"] = active_usernames.into();
+        }
 
-        let bot = Bot::with_client(
+        Bot::with_client(
             "123:token",
-            MockSession::new(&[(OK_STATUS_CODE, GET_ME_RESPONSE)]),
-        );
+            MockSession::new(&[(OK_STATUS_CODE, &response.to_string())]),
+        )
+    }
+
+    #[tokio::test]
+    async fn username_is_requested_once_and_shared_with_clones() {
+        let bot = bot_with_usernames(Some("telers_bot"), None);
+
+        assert_eq!(bot.username().await.unwrap(), Some("telers_bot"));
+        assert_eq!(bot.clone().username().await.unwrap(), Some("telers_bot"));
+        assert_eq!(attempts(&bot), 1);
+    }
+
+    #[tokio::test]
+    async fn username_is_none_for_a_bot_without_username() {
+        let bot = bot_with_usernames(None, None);
 
         assert_eq!(bot.username().await.unwrap(), None);
     }
