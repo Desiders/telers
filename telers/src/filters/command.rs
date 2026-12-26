@@ -4,6 +4,9 @@
 //! enum, see [`PatternType`] for the full list. [`CommandStart`] is a shortcut for the `/start`
 //! command, which also matches the deep-link payload.
 //!
+//! Both filters accept mentions of the bot's primary username or any of its active usernames.
+//! For example, `/start@AliasBot` matches if `aliasbot` is active. Mentions are case-insensitive.
+//!
 //! # Examples
 //!
 //! ```
@@ -489,11 +492,12 @@ impl Command {
             return Ok(true);
         };
 
-        // Telegram usernames are case-insensitive, so compare accordingly.
-        Ok(bot
-            .username()
-            .await?
-            .is_some_and(|username| username.eq_ignore_ascii_case(mention)))
+        let info = bot.cached_info().await?;
+        Ok(info
+            .username
+            .iter()
+            .chain(info.active_usernames.iter().flatten())
+            .any(|username| username.eq_ignore_ascii_case(mention)))
     }
 
     /// Validates that the command matches one of the patterns of the filter:
@@ -878,6 +882,7 @@ mod tests {
     use super::*;
 
     use crate::{
+        client::bot::tests::bot_with_usernames,
         types::{ChatPrivate, MessageText, Update, UpdateMessage},
         Bot, Request,
     };
@@ -894,8 +899,12 @@ mod tests {
     }
 
     fn message_request(text: &str) -> Request<crate::client::Reqwest> {
+        message_request_with_bot(text, Bot::default())
+    }
+
+    fn message_request_with_bot<Client>(text: &str, bot: Bot<Client>) -> Request<Client> {
         Request {
-            bot: Bot::default(),
+            bot,
             update: Arc::new(Update::Message(UpdateMessage::new(
                 0,
                 MessageText::new(0, 0, ChatPrivate::new(0), text),
@@ -1235,7 +1244,45 @@ mod tests {
         assert!(!command.validate_command(&command_obj));
     }
 
-    // TODO: Add tests for `validate_mention` method
+    #[tokio::test]
+    async fn command_filters_match_primary_and_active_usernames() {
+        let bot = bot_with_usernames(Some("main_bot"), Some(&["first_bot", "second_bot"]));
+        assert_eq!(bot.username().await.unwrap(), Some("main_bot"));
+
+        let mut command = Command::one("start");
+        let mut start = CommandStart::default();
+        for (text, expected) in [
+            ("/start@MAIN_BOT", true),
+            ("/start@Second_Bot", true),
+            ("/start@other_bot", false),
+        ] {
+            let mut request = message_request_with_bot(text, bot.clone());
+            assert_eq!(
+                command.check(&mut request).await.unwrap(),
+                expected,
+                "{text}"
+            );
+            let mut request = message_request_with_bot(text, bot.clone());
+            assert_eq!(start.check(&mut request).await.unwrap(), expected, "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_mention_handles_missing_usernames() {
+        let filter = Command::one("start");
+        let command = CommandObject::extract("/start@alias_bot").unwrap();
+        for (bot, expected) in [
+            (bot_with_usernames(None, Some(&["alias_bot"])), true),
+            (bot_with_usernames(Some("alias_bot"), None), true),
+            (bot_with_usernames(None, Some(&[])), false),
+            (bot_with_usernames(None, None), false),
+        ] {
+            assert_eq!(
+                filter.validate_mention(&command, &bot).await.unwrap(),
+                expected
+            );
+        }
+    }
 
     #[cfg(test)]
     mod command_start_tests {
