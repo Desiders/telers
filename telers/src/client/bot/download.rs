@@ -248,7 +248,7 @@ impl<Client: Session> Bot<Client> {
         timeout: Option<f32>,
     ) -> Result<FileDownload, DownloadErrorKind> {
         let file = self
-            .client
+            .session
             .make_request_and_get_result(self, GetFile::new(file_id), timeout)
             .await?;
         let file_path = file.file_path.ok_or(DownloadErrorKind::MissingFilePath)?;
@@ -262,7 +262,8 @@ impl<Client: Session> Bot<Client> {
         file_path: &str,
         timeout: Option<f32>,
     ) -> Result<FileDownload, DownloadErrorKind> {
-        let api = self.client.api();
+        let client = self.session.inner();
+        let api = client.api();
 
         Span::current().record("local", api.is_local());
 
@@ -291,7 +292,7 @@ impl<Client: Session> Bot<Client> {
         }
 
         let url = api.file_url(self.token().expose_secret(), file_path);
-        let response = self.client.stream_content(&url, timeout).await?;
+        let response = client.stream_content(&url, timeout).await?;
 
         check_stream_response(response).map(FileDownload::remote)
     }

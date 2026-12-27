@@ -69,6 +69,10 @@ pub trait TelegramMethod {
     /// This type represents a response from Telegram API, which is returned by the method
     type Return: DeserializeOwned;
 
+    /// Return the same Bot API name as [`Request::method_name`] without preparing files.
+    #[must_use]
+    fn method_name(&self) -> &'static str;
+
     /// This method is called when a request is sent to Telegram API.
     /// It's need for preparing a request to Telegram API.
     #[must_use]

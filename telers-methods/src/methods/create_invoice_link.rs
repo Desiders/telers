@@ -478,7 +478,11 @@ impl super::TelegramMethod for CreateInvoiceLink {
     type Method = Self;
     type Return = Box<str>;
 
+    fn method_name(&self) -> &'static str {
+        "createInvoiceLink"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("createInvoiceLink", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

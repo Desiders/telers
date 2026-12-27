@@ -167,7 +167,11 @@ impl super::TelegramMethod for SendChecklist {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendChecklist"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendChecklist", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

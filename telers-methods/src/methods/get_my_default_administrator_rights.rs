@@ -47,7 +47,11 @@ impl super::TelegramMethod for GetMyDefaultAdministratorRights {
     type Method = Self;
     type Return = crate::types::ChatAdministratorRights;
 
+    fn method_name(&self) -> &'static str {
+        "getMyDefaultAdministratorRights"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getMyDefaultAdministratorRights", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

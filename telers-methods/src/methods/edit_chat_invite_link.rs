@@ -126,7 +126,11 @@ impl super::TelegramMethod for EditChatInviteLink {
     type Method = Self;
     type Return = crate::types::ChatInviteLink;
 
+    fn method_name(&self) -> &'static str {
+        "editChatInviteLink"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("editChatInviteLink", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

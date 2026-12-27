@@ -88,7 +88,11 @@ impl super::TelegramMethod for PinChatMessage {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "pinChatMessage"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("pinChatMessage", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

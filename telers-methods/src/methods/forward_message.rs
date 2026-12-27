@@ -205,7 +205,11 @@ impl super::TelegramMethod for ForwardMessage {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "forwardMessage"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("forwardMessage", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

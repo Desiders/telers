@@ -33,7 +33,11 @@ impl super::TelegramMethod for RemoveUserVerification {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "removeUserVerification"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("removeUserVerification", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -161,7 +161,11 @@ impl super::TelegramMethod for GiftPremiumSubscription {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "giftPremiumSubscription"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("giftPremiumSubscription", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

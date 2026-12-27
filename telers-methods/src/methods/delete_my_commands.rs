@@ -66,7 +66,11 @@ impl super::TelegramMethod for DeleteMyCommands {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "deleteMyCommands"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("deleteMyCommands", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

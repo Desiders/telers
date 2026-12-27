@@ -55,7 +55,11 @@ impl super::TelegramMethod for SetChatDescription {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setChatDescription"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("setChatDescription", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -24,6 +24,9 @@
 //! - To use a proxy or a local Bot API server, pass a [`Reqwest`] session
 //!   configured with [`Reqwest::with_proxy`] or [`Reqwest::with_api_server`]
 //!   to [`Bot::with_client`].
+//! - To log outgoing requests, use [`Bot::on_request_middleware`] with
+//!   [`Logging`](crate::middlewares::request::Logging).
+//!   See [outgoing middleware](crate::middlewares::request) for a custom example.
 //!
 //! # Files
 //!
@@ -40,7 +43,7 @@ pub mod session;
 pub mod telegram;
 
 pub use bot::{download::FileDownload, Bot, RetryPolicy};
-pub use session::{Reqwest, Session};
+pub use session::{Reqwest, Session, SessionManager};
 
 // Re-exported because [`Bot::token`] returns a [`SecretString`], so users need these to read the
 // token without adding a direct `secrecy` dependency.

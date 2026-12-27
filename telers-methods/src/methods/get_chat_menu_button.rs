@@ -47,7 +47,11 @@ impl super::TelegramMethod for GetChatMenuButton {
     type Method = Self;
     type Return = crate::types::MenuButton;
 
+    fn method_name(&self) -> &'static str {
+        "getChatMenuButton"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getChatMenuButton", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

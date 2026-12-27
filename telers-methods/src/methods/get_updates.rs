@@ -140,7 +140,11 @@ impl super::TelegramMethod for GetUpdates {
     type Method = Self;
     type Return = Box<[crate::Either<crate::types::Update, crate::types::UpdateUnparsed>]>;
 
+    fn method_name(&self) -> &'static str {
+        "getUpdates"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getUpdates", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -421,7 +421,11 @@ impl super::TelegramMethod for SendWidget {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendWidget"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendWidget", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

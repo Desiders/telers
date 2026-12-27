@@ -74,7 +74,11 @@ impl super::TelegramMethod for GetUserProfilePhotos {
     type Method = Self;
     type Return = crate::types::UserProfilePhotos;
 
+    fn method_name(&self) -> &'static str {
+        "getUserProfilePhotos"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getUserProfilePhotos", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -33,7 +33,11 @@ impl super::TelegramMethod for GetStickerSet {
     type Method = Self;
     type Return = crate::types::StickerSet;
 
+    fn method_name(&self) -> &'static str {
+        "getStickerSet"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getStickerSet", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

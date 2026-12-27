@@ -33,7 +33,11 @@ impl super::TelegramMethod for GetManagedBotAccessSettings {
     type Method = Self;
     type Return = crate::types::BotAccessSettings;
 
+    fn method_name(&self) -> &'static str {
+        "getManagedBotAccessSettings"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getManagedBotAccessSettings", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

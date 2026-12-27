@@ -91,7 +91,11 @@ impl super::TelegramMethod for StopPoll {
     type Method = Self;
     type Return = crate::types::Poll;
 
+    fn method_name(&self) -> &'static str {
+        "stopPoll"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("stopPoll", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

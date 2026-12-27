@@ -89,7 +89,11 @@ impl super::TelegramMethod for SendChatAction {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "sendChatAction"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendChatAction", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

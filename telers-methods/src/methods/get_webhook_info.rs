@@ -23,7 +23,11 @@ impl super::TelegramMethod for GetWebhookInfo {
     type Method = Self;
     type Return = crate::types::WebhookInfo;
 
+    fn method_name(&self) -> &'static str {
+        "getWebhookInfo"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getWebhookInfo", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

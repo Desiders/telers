@@ -91,7 +91,11 @@ impl super::TelegramMethod for SetStickerKeywords {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setStickerKeywords"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("setStickerKeywords", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

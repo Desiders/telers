@@ -33,7 +33,11 @@ impl super::TelegramMethod for GetUniqueGift {
     type Method = Self;
     type Return = crate::types::UniqueGift;
 
+    fn method_name(&self) -> &'static str {
+        "getUniqueGift"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getUniqueGift", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

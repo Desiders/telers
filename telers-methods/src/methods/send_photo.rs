@@ -421,9 +421,13 @@ impl super::TelegramMethod for SendPhoto {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendPhoto"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_file(&mut files, &mut self.photo);
-        super::Request::new("sendPhoto", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

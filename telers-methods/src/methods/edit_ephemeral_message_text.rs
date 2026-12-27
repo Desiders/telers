@@ -227,11 +227,15 @@ impl super::TelegramMethod for EditEphemeralMessageText {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "editEphemeralMessageText"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         if let Some(rich_message) = &mut self.rich_message {
             super::prepare_input_rich_message(&mut files, rich_message);
         }
-        super::Request::new("editEphemeralMessageText", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

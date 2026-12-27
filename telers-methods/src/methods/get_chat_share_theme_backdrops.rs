@@ -23,7 +23,11 @@ impl super::TelegramMethod for GetChatShareThemeBackdrops {
     type Method = Self;
     type Return = crate::types::ChatShareThemeBackdrops;
 
+    fn method_name(&self) -> &'static str {
+        "getChatShareThemeBackdrops"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getChatShareThemeBackdrops", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

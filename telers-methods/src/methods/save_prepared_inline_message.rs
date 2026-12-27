@@ -126,7 +126,11 @@ impl super::TelegramMethod for SavePreparedInlineMessage {
     type Method = Self;
     type Return = crate::types::PreparedInlineMessage;
 
+    fn method_name(&self) -> &'static str {
+        "savePreparedInlineMessage"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("savePreparedInlineMessage", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

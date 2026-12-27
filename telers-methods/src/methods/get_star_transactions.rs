@@ -66,7 +66,11 @@ impl super::TelegramMethod for GetStarTransactions {
     type Method = Self;
     type Return = crate::types::StarTransactions;
 
+    fn method_name(&self) -> &'static str {
+        "getStarTransactions"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getStarTransactions", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

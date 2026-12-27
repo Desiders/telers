@@ -61,7 +61,11 @@ impl super::TelegramMethod for GetCustomEmojiStickers {
     type Method = Self;
     type Return = Box<[crate::types::Sticker]>;
 
+    fn method_name(&self) -> &'static str {
+        "getCustomEmojiStickers"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getCustomEmojiStickers", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

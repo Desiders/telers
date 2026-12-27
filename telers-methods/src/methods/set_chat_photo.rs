@@ -47,9 +47,13 @@ impl super::TelegramMethod for SetChatPhoto {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setChatPhoto"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_file(&mut files, &mut self.photo);
-        super::Request::new("setChatPhoto", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

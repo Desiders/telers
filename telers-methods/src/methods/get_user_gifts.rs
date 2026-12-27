@@ -188,7 +188,11 @@ impl super::TelegramMethod for GetUserGifts {
     type Method = Self;
     type Return = crate::types::OwnedGifts;
 
+    fn method_name(&self) -> &'static str {
+        "getUserGifts"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getUserGifts", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

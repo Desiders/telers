@@ -386,7 +386,11 @@ impl super::TelegramMethod for SendMessage {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendMessage"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendMessage", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -76,9 +76,13 @@ impl super::TelegramMethod for ReplaceStickerInSet {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "replaceStickerInSet"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_input_sticker(&mut files, &mut self.sticker);
-        super::Request::new("replaceStickerInSet", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

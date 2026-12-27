@@ -33,9 +33,13 @@ impl super::TelegramMethod for SetMyProfilePhoto {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setMyProfilePhoto"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_input_profile_photo(&mut files, &mut self.photo);
-        super::Request::new("setMyProfilePhoto", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

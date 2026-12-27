@@ -303,9 +303,13 @@ impl super::TelegramMethod for SendSticker {
     type Method = Self;
     type Return = crate::types::Message;
 
+    fn method_name(&self) -> &'static str {
+        "sendSticker"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_file(&mut files, &mut self.sticker);
-        super::Request::new("sendSticker", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

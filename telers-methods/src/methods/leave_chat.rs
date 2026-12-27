@@ -33,7 +33,11 @@ impl super::TelegramMethod for LeaveChat {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "leaveChat"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("leaveChat", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

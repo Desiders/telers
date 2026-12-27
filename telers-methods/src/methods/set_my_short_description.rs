@@ -66,7 +66,11 @@ impl super::TelegramMethod for SetMyShortDescription {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setMyShortDescription"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("setMyShortDescription", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

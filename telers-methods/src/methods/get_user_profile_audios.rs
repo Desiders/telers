@@ -74,7 +74,11 @@ impl super::TelegramMethod for GetUserProfileAudios {
     type Method = Self;
     type Return = crate::types::UserProfileAudios;
 
+    fn method_name(&self) -> &'static str {
+        "getUserProfileAudios"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getUserProfileAudios", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

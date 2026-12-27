@@ -34,7 +34,11 @@ impl super::TelegramMethod for GetFile {
     type Method = Self;
     type Return = crate::types::File;
 
+    fn method_name(&self) -> &'static str {
+        "getFile"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getFile", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -112,7 +112,11 @@ impl super::TelegramMethod for RepostStory {
     type Method = Self;
     type Return = crate::types::Story;
 
+    fn method_name(&self) -> &'static str {
+        "repostStory"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("repostStory", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

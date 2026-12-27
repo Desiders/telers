@@ -23,7 +23,11 @@ impl super::TelegramMethod for GetForumTopicIconStickers {
     type Method = Self;
     type Return = Box<[crate::types::Sticker]>;
 
+    fn method_name(&self) -> &'static str {
+        "getForumTopicIconStickers"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getForumTopicIconStickers", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -88,7 +88,11 @@ impl super::TelegramMethod for CreateForumTopic {
     type Method = Self;
     type Return = crate::types::ForumTopic;
 
+    fn method_name(&self) -> &'static str {
+        "createForumTopic"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("createForumTopic", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

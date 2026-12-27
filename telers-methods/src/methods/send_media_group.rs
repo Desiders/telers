@@ -220,9 +220,13 @@ impl super::TelegramMethod for SendMediaGroup {
     type Method = Self;
     type Return = Box<[crate::types::Message]>;
 
+    fn method_name(&self) -> &'static str {
+        "sendMediaGroup"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_input_media_group(&mut files, self.media.iter_mut().collect());
-        super::Request::new("sendMediaGroup", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

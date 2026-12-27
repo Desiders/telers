@@ -101,9 +101,13 @@ impl super::TelegramMethod for EditEphemeralMessageMedia {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "editEphemeralMessageMedia"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         super::prepare_input_media(&mut files, &mut self.media);
-        super::Request::new("editEphemeralMessageMedia", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

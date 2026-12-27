@@ -44,7 +44,11 @@ impl super::TelegramMethod for SetStickerPositionInSet {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setStickerPositionInSet"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("setStickerPositionInSet", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

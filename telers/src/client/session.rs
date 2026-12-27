@@ -1,13 +1,11 @@
-//! This module contains submodules with components for sending requests to the Telegram Bot API.
-//!
-//! Components are:
-//! - [`base`] module with basic types and traits for sending requests
-//! - [`reqwest`] module with reqwest client implementation
-//!
-//! Check each submodule for more information.
+//! [`Session`] sends Bot API requests and checks the responses. [`Reqwest`]
+//! is the default implementation. [`SessionManager`] runs [request middleware](crate::middlewares::request)
+//! around each call to [`Session::make_request`], including response parsing.
 
 pub mod base;
+mod manager;
 pub mod reqwest;
 
 pub use self::reqwest::Reqwest;
 pub use base::{ClientResponse, ClientStreamResponse, ContentStream, Session, StatusCode};
+pub use manager::SessionManager;

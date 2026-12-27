@@ -65,6 +65,21 @@ Use `message.answer("Hello!")` to send a new message in the same chat or
 `query.answer().text("Done")` to acknowledge a button click.
 Send the resulting request with `bot.send(request).await?`.
 
+## Outgoing requests
+
+Use `Bot::on_request_middleware` to run code around each Bot API call. This example
+skips polling and logs the method, bot ID and execution time through `tracing`.
+Successful calls log at `DEBUG` and failures at `ERROR`.
+
+```rust
+use telers::{middlewares::request::Logging, Bot};
+
+let bot = Bot::from_env().on_request_middleware(Logging::new().ignore_method("getUpdates"));
+```
+
+[Custom middleware][api/request-middleware] can inspect parsed responses and
+Telegram errors with either the default client or your own session.
+
 ## Application data
 
 Register shared configuration or a database pool with `.extension(value)` on the dispatcher builder.
@@ -133,6 +148,7 @@ Choose either the [Apache License, Version 2.0][licence_apache] or the [MIT Lice
 [api/text]: https://docs.rs/telers/latest/telers/utils/text/
 [api/methods]: https://docs.rs/telers/latest/telers/methods/
 [api/client]: https://docs.rs/telers/latest/telers/client/
+[api/request-middleware]: https://docs.rs/telers/latest/telers/middlewares/request/
 [api/middlewares]: https://docs.rs/telers/latest/telers/middlewares/
 [api/errors]: https://docs.rs/telers/latest/telers/errors/
 [api/types]: https://docs.rs/telers/latest/telers/types/

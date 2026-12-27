@@ -55,7 +55,11 @@ impl super::TelegramMethod for GetChatAdministrators {
     type Method = Self;
     type Return = Box<[crate::types::ChatMember]>;
 
+    fn method_name(&self) -> &'static str {
+        "getChatAdministrators"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getChatAdministrators", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -44,7 +44,11 @@ impl super::TelegramMethod for GetUserPersonalChatMessages {
     type Method = Self;
     type Return = Box<[crate::types::Message]>;
 
+    fn method_name(&self) -> &'static str {
+        "getUserPersonalChatMessages"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getUserPersonalChatMessages", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

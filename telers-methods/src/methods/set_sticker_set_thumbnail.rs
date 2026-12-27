@@ -81,11 +81,15 @@ impl super::TelegramMethod for SetStickerSetThumbnail {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "setStickerSetThumbnail"
+    }
+
     fn build_request(mut self) -> super::Request<Self::Method> {
         let mut files = vec![];
         if let Some(file) = &mut self.thumbnail {
             super::prepare_file(&mut files, file);
         }
-        super::Request::new("setStickerSetThumbnail", self, Some(files))
+        super::Request::new(self.method_name(), self, Some(files))
     }
 }

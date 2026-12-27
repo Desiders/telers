@@ -59,7 +59,11 @@ impl super::TelegramMethod for DeleteEphemeralMessage {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "deleteEphemeralMessage"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("deleteEphemeralMessage", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -200,7 +200,11 @@ impl super::TelegramMethod for SendMessageDraft {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "sendMessageDraft"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("sendMessageDraft", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

@@ -47,7 +47,11 @@ impl super::TelegramMethod for GetMyDescription {
     type Method = Self;
     type Return = crate::types::BotDescription;
 
+    fn method_name(&self) -> &'static str {
+        "getMyDescription"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("getMyDescription", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

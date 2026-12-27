@@ -66,7 +66,11 @@ impl super::TelegramMethod for AnswerPreCheckoutQuery {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "answerPreCheckoutQuery"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("answerPreCheckoutQuery", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

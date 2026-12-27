@@ -127,7 +127,11 @@ impl super::TelegramMethod for StopMessageLiveLocation {
     type Method = Self;
     type Return = crate::Either<crate::types::Message, bool>;
 
+    fn method_name(&self) -> &'static str {
+        "stopMessageLiveLocation"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("stopMessageLiveLocation", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

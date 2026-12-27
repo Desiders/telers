@@ -392,7 +392,11 @@ impl super::TelegramMethod for PromoteChatMember {
     type Method = Self;
     type Return = bool;
 
+    fn method_name(&self) -> &'static str {
+        "promoteChatMember"
+    }
+
     fn build_request(self) -> super::Request<Self::Method> {
-        super::Request::new("promoteChatMember", self, None)
+        super::Request::new(self.method_name(), self, None)
     }
 }

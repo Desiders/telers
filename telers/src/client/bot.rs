@@ -64,11 +64,12 @@
 
 pub mod download;
 
-use super::{session::base::Session, Reqwest};
+use super::{Reqwest, Session, SessionManager};
 
 use crate::{
     errors::{SessionErrorKind, TelegramErrorKind},
     methods::{GetMe, TelegramMethod},
+    middlewares::RequestMiddleware,
     types::BotFullInfo,
     utils::token,
 };
@@ -184,8 +185,8 @@ pub struct Bot<Client = Reqwest> {
     token: Arc<SecretString>,
     /// Bot id, extracted from the token
     pub id: i64,
-    /// Client for sending requests to Telegram API
-    client: Client,
+    /// Session and middleware for outgoing Bot API requests.
+    pub session: SessionManager<Client>,
     /// Bot information shared by [`Bot::username`] and command mention checks
     info: Arc<OnceCell<BotFullInfo>>,
 }
@@ -204,9 +205,31 @@ impl<Client> Bot<Client> {
         Self {
             token: Arc::new(SecretString::from(token.into_boxed_str())),
             id,
-            client,
+            session: SessionManager::new(client),
             info: Arc::new(OnceCell::new()),
         }
+    }
+
+    /// Run middleware around each outgoing Bot API call, including each retry.
+    ///
+    /// This is a shortcut for `bot.session.request_middlewares.register(middleware)`.
+    /// The first registered middleware runs first and receives the response last.
+    /// This works with any [`Session`], including [`Bot::with_client`]. Cloning the
+    /// bot shares its registered middleware. Adding middleware to a clone leaves
+    /// the original bot's chain unchanged.
+    ///
+    /// ```rust
+    /// use telers::{middlewares::request::Logging, Bot};
+    ///
+    /// let bot =
+    ///     Bot::new("123:token").on_request_middleware(Logging::new().ignore_method("getUpdates"));
+    /// ```
+    ///
+    /// See [outgoing middleware](crate::middlewares::request) for a custom example.
+    #[must_use]
+    pub fn on_request_middleware(mut self, middleware: impl RequestMiddleware) -> Self {
+        self.session.request_middlewares.register(middleware);
+        self
     }
 
     /// Bot token, which is used to receive updates and send requests to the Telegram API.
@@ -238,7 +261,7 @@ impl<Client: Default> Default for Bot<Client> {
         Self {
             token: Arc::new(SecretString::from(Box::<str>::from(""))),
             id: 0,
-            client: Client::default(),
+            session: SessionManager::default(),
             info: Arc::new(OnceCell::new()),
         }
     }
@@ -321,8 +344,9 @@ impl<Client: Session> Bot<Client> {
     where
         T: TelegramMethod + Send + Sync,
         T::Method: Send + Sync,
+        T::Return: Send + 'static,
     {
-        self.client
+        self.session
             .make_request_and_get_result(self, method, None)
             .await
     }
@@ -346,8 +370,9 @@ impl<Client: Session> Bot<Client> {
     where
         T: TelegramMethod + Send + Sync,
         T::Method: Send + Sync,
+        T::Return: Send + 'static,
     {
-        self.client
+        self.session
             .make_request_and_get_result(self, method, Some(request_timeout))
             .await
     }
@@ -387,6 +412,7 @@ impl<Client: Session> Bot<Client> {
     where
         T: TelegramMethod + Clone + Send + Sync,
         T::Method: Send + Sync,
+        T::Return: Send + 'static,
         B: backoff::backoff::Backoff + Send + Sync + Clone + 'static,
     {
         self.send_with_retry_inner(method, None, retry_policy.into())
@@ -430,6 +456,7 @@ impl<Client: Session> Bot<Client> {
     where
         T: TelegramMethod + Clone + Send + Sync,
         T::Method: Send + Sync,
+        T::Return: Send + 'static,
         B: backoff::backoff::Backoff + Send + Sync + Clone + 'static,
     {
         self.send_with_retry_inner(method, Some(request_timeout), retry_policy.into())
@@ -448,6 +475,7 @@ impl<Client: Session> Bot<Client> {
     where
         T: TelegramMethod + Clone + Send + Sync,
         T::Method: Send + Sync,
+        T::Return: Send + 'static,
         B: backoff::backoff::Backoff + Send + Sync + Clone + 'static,
     {
         let mut transient_retries = 0_u32;
@@ -459,7 +487,7 @@ impl<Client: Session> Bot<Client> {
 
             async move {
                 match self
-                    .client
+                    .session
                     .make_request_and_get_result(self, method, timeout)
                     .await
                 {
@@ -613,13 +641,17 @@ pub(crate) mod tests {
         type Method = ();
         type Return = i64;
 
+        fn method_name(&self) -> &'static str {
+            "test"
+        }
+
         fn build_request<Client>(self, _bot: &Bot<Client>) -> Request<Self::Method> {
-            Request::new("test", (), None)
+            Request::new(self.method_name(), (), None)
         }
     }
 
     fn attempts(bot: &Bot<MockSession>) -> usize {
-        bot.client.attempts.load(Ordering::SeqCst)
+        bot.session.inner().attempts.load(Ordering::SeqCst)
     }
 
     pub(crate) fn bot_with_usernames(
